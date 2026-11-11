@@ -1,45 +1,63 @@
 """
-Glossy 3D "pipe" progress bars in the style of IDM's download window, drawn in green.
+Soft 3D "pipe" progress bars in the style of IDM's download window, in a muted jade on a dark track.
 
-Everything is plain Tk canvas rectangles stacked in horizontal bands, so there is no image
-dependency. Items are created once and moved with coords(), never recreated per tick.
+Everything is plain Tk canvas rectangles stacked in many thin bands, so gradients look smooth and
+there is no image dependency. Items are created once and moved with coords(), never recreated per tick.
 """
 import tkinter as tk
 import tkinter.font as tkfont
 
-TRACK = ('#ffffff', '#e7edf8', '#c3cee3', '#aebbd5', '#d8e0ef')
-TRACK_FR = (0.22, 0.20, 0.16, 0.16, 0.26)
-FILL = ('#d6ffea', '#86f2c3', '#34d092', '#17a06b', '#0a6a46')
-FILL_FR = (0.20, 0.20, 0.20, 0.20, 0.20)
-EDGE = '#56627c'
-START_TICK = '#d93232'      # where a connection began, as in IDM
-POS_TICK = '#04281c'        # where it is writing now
+BG, RAISED, SELECTED = '#0b0d10', '#12161c', '#1b222d'
+TEXT, MUTED, FAINT = '#e8eaed', '#8a919c', '#5c636e'
+DONE, RED = '#86c9a8', '#ef6b63'
+BANDS = 10
 
-BG, RAISED, SELECTED = '#0b0d10', '#14181e', '#123a2d'
-TEXT, MUTED, ACCENT, RED = '#e8eaed', '#8a919c', '#3ddc97', '#ef6b63'
-INK = '#06231a'
+
+def _lerp(stops, t):
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        if t <= t1:
+            k = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return tuple(int(c0[i] + (c1[i] - c0[i]) * k) for i in range(3))
+    return stops[-1][1]
+
+
+def _ramp(stops, n=BANDS):
+    out = []
+    for i in range(n):
+        r, g, b = _lerp(stops, i / (n - 1))
+        out.append(f'#{r:02x}{g:02x}{b:02x}')
+    return out
+
+
+def _rgb(h):
+    return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+# Dark glass track with a faint top highlight; jade pipe lit from above.
+TRACK = _ramp([(0.0, _rgb('#343b48')), (0.18, _rgb('#2a303b')), (0.7, _rgb('#1b2029')), (1.0, _rgb('#222833'))])
+FILL = _ramp([(0.0, _rgb('#9fe6c8')), (0.25, _rgb('#5cc49c')), (0.6, _rgb('#3a9f7c')), (1.0, _rgb('#27705a'))])
+EDGE = '#3b4352'
+START_TICK = '#d9696a'      # where a connection began, as in IDM
+POS_TICK = '#f4f6f8'        # where it is writing now
 
 
 def _bands(c, colors, tags):
     return [c.create_rectangle(0, 0, 0, 0, fill=col, width=0, tags=tags) for col in colors]
 
 
-def _place(c, ids, fractions, x0, y0, x1, y1):
+def _place(c, ids, x0, y0, x1, y1):
     if x1 - x0 < 1 or y1 - y0 < 1:
         for i in ids:
             c.itemconfigure(i, state='hidden')
         return
-    h, acc, top = y1 - y0, 0.0, y0
-    for n, (i, f) in enumerate(zip(ids, fractions)):
-        acc += f
-        bottom = y1 if n == len(ids) - 1 else y0 + round(h * acc)
-        c.coords(i, x0, top, x1, bottom)
+    n, h = len(ids), y1 - y0
+    for k, i in enumerate(ids):
+        c.coords(i, x0, y0 + round(h * k / n), x1, y0 + round(h * (k + 1) / n))
         c.itemconfigure(i, state='normal')
-        top = bottom
 
 
 class Pipe:
-    """One bar on a canvas: a pale glass track plus any number of green pipe segments."""
+    """One bar on a canvas: a dark glass track plus any number of jade pipe segments."""
 
     def __init__(self, canvas, tags=()):
         self.c = canvas
@@ -51,7 +69,7 @@ class Pipe:
 
     def layout(self, x0, y0, x1, y1):
         self.geom = (x0, y0, x1, y1)
-        _place(self.c, self.track, TRACK_FR, x0, y0, x1, y1)
+        _place(self.c, self.track, x0, y0, x1, y1)
         self.c.coords(self.border, x0, y0, x1 - 1, y1 - 1)
 
     def _grow(self, n):
@@ -69,14 +87,14 @@ class Pipe:
         self._grow(len(segments))
         for k, (fill, start, now) in enumerate(self.pool):
             if k >= len(segments):
-                _place(self.c, fill, FILL_FR, 0, 0, 0, 0)
+                _place(self.c, fill, 0, 0, 0, 0)
                 self.c.itemconfigure(start, state='hidden')
                 self.c.itemconfigure(now, state='hidden')
                 continue
             a, p, e = segments[k]
             xa = x0 + round(w * a)
             xp = x0 + round(w * p)
-            _place(self.c, fill, FILL_FR, max(xa, x0 + 1), y0 + 1, min(xp, x1 - 1), y1 - 1)
+            _place(self.c, fill, max(xa, x0 + 1), y0 + 1, min(xp, x1 - 1), y1 - 1)
             if ticks:
                 self.c.coords(start, xa, y0 + 1, xa + 2, y1 - 1)
                 self.c.itemconfigure(start, state='normal')
@@ -151,7 +169,7 @@ class FileMap(tk.Canvas):
         super().__init__(parent, height=height, bg=BG, highlightthickness=0, bd=0, cursor='hand2')
         self._on_select = on_select
         self._pipes, self._fracs, self._sel = [], [], None
-        self._frame = self.create_rectangle(0, 0, 0, 0, outline=TEXT, width=1, state='hidden')
+        self._frame = self.create_rectangle(0, 0, 0, 0, outline='#c9ced8', width=1, state='hidden')
         self.bind('<Configure>', lambda e: self._layout())
         self.bind('<Button-1>', self._click)
 
@@ -198,18 +216,90 @@ class FileMap(tk.Canvas):
         self.tag_raise(self._frame)
 
     def _click(self, e):
-        n = len(self._pipes)
-        if not n:
-            return
-        for i in range(n):
+        for i in range(len(self._pipes)):
             x0, x1 = self._geom(i)
             if x0 - 1 <= e.x <= x1 + 1:
                 self._on_select(i)
                 return
 
 
+class FlatScrollbar(tk.Canvas):
+    """Slim scrollbar with a rounded thumb that is easy to see and grab. Works with any yview widget."""
+    TRACK, THUMB, HOVER, DRAG = '#161a21', '#556074', '#7a869c', '#9aa6bb'
+
+    def __init__(self, parent, command, width=10, on_user=None):
+        super().__init__(parent, width=width, height=1, bg=self.TRACK, highlightthickness=0, bd=0, cursor='arrow')
+        self._thick = width
+        self._cmd = command
+        self._on_user = on_user
+        self._lo, self._hi = 0.0, 1.0
+        self._grab = None
+        self._hover = False
+        self._thumb = self.create_line(0, 0, 0, 0, width=width - 4, capstyle='round', fill=self.THUMB,
+                                       state='hidden')
+        self.bind('<Configure>', lambda e: self._draw())
+        self.bind('<Enter>', lambda e: self._set_hover(True))
+        self.bind('<Leave>', lambda e: self._set_hover(False))
+        self.bind('<ButtonPress-1>', self._press)
+        self.bind('<B1-Motion>', self._motion)
+        self.bind('<ButtonRelease-1>', self._release)
+
+    def set(self, lo, hi):
+        self._lo, self._hi = float(lo), float(hi)
+        self._draw()
+
+    def _span(self):
+        h = max(1, self.winfo_height())
+        y0, y1 = self._lo * h, self._hi * h
+        min_len = max(30, self._thick * 3)
+        if y1 - y0 < min_len:
+            y1 = min(h, y0 + min_len)
+            y0 = y1 - min_len
+        return h, y0, y1
+
+    def _draw(self):
+        if self._hi - self._lo >= 0.9999:
+            self.itemconfigure(self._thumb, state='hidden')
+            return
+        h, y0, y1 = self._span()
+        pad = self._thick // 2
+        self.coords(self._thumb, self._thick // 2, y0 + pad - 1, self._thick // 2, y1 - pad + 1)
+        self.itemconfigure(self._thumb, state='normal',
+                           fill=self.DRAG if self._grab is not None else self.HOVER if self._hover else self.THUMB)
+
+    def _set_hover(self, on):
+        self._hover = on
+        self._draw()
+
+    def _notify(self):
+        if self._on_user:
+            self._on_user()
+
+    def _press(self, e):
+        if self._hi - self._lo >= 0.9999:
+            return
+        self._notify()
+        h, y0, y1 = self._span()
+        if y0 <= e.y <= y1:
+            self._grab = e.y - y0
+        else:
+            self._cmd('scroll', -1 if e.y < y0 else 1, 'pages')
+        self._draw()
+
+    def _motion(self, e):
+        if self._grab is None:
+            return
+        self._notify()
+        h = max(1, self.winfo_height())
+        self._cmd('moveto', max(0.0, min(1.0, (e.y - self._grab) / h)))
+
+    def _release(self, e):
+        self._grab = None
+        self._draw()
+
+
 class FileList(tk.Frame):
-    """Scrollable list with a pipe bar in every row: name, size, progress bar, status."""
+    """Scrollable list with a pipe bar in every row: name, size, bar, percent, status."""
     ROW = 28
 
     def __init__(self, parent, ui_font, scale=1.0, on_select=None):
@@ -218,35 +308,42 @@ class FileList(tk.Frame):
         self.row_h = round(self.ROW * scale)
         self._font = tkfont.Font(family=ui_font, size=9)
         self._on_select = on_select
+        self.pinned = False             # True once the user scrolls by hand: stop auto-following
         self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0, yscrollincrement=self.row_h)
-        self.scroll = tk.Scrollbar(self, orient='vertical', command=self.canvas.yview, width=round(8 * scale),
-                                   bg='#222730', troughcolor=BG, bd=0, relief='flat', highlightthickness=0,
-                                   activebackground=MUTED)
+        self.scroll = FlatScrollbar(self, self._scroll_command, width=round(11 * scale), on_user=self._pin)
         self.canvas.configure(yscrollcommand=self.scroll.set)
         self.canvas.pack(side='left', fill='both', expand=True)
-        self.scroll.pack(side='right', fill='y', padx=(round(6 * scale), 0))
+        self.scroll.pack(side='right', fill='y', padx=(round(8 * scale), 0))
         self.rows, self.names, self._sel = [], [], None
         self.canvas.bind('<Configure>', lambda e: self._layout())
         self.canvas.bind('<Button-1>', self._click)
-        self.canvas.bind('<Enter>', lambda e: self.canvas.bind_all('<MouseWheel>', self._wheel))
-        self.canvas.bind('<Leave>', lambda e: self.canvas.unbind_all('<MouseWheel>'))
+        for w in (self.canvas, self.scroll):
+            w.bind('<Enter>', lambda e: self.canvas.bind_all('<MouseWheel>', self._wheel), add='+')
+            w.bind('<Leave>', lambda e: self.canvas.unbind_all('<MouseWheel>'), add='+')
+
+    def _pin(self):
+        self.pinned = True
+
+    def _scroll_command(self, *args):
+        self.canvas.yview(*args)
 
     def _wheel(self, e):
+        self.pinned = True
         self.canvas.yview_scroll(-1 if e.delta > 0 else 1, 'units')
 
     def set_rows(self, names):
         self.canvas.delete('all')
-        self.names, self.rows, self._sel = list(names), [], None
+        self.names, self.rows, self._sel, self.pinned = list(names), [], None, False
         for i, name in enumerate(names):
             tag = (f'r{i}',)
             bg = self.canvas.create_rectangle(0, 0, 0, 0, fill=RAISED if i % 2 else BG, width=0, tags=tag)
             nm = self.canvas.create_text(0, 0, text=name, anchor='w', fill=TEXT, font=self._font, tags=tag)
             sz = self.canvas.create_text(0, 0, text='', anchor='e', fill=MUTED, font=self._font, tags=tag)
             pipe = Pipe(self.canvas, tags=tag)
-            pct = self.canvas.create_text(0, 0, text='', anchor='center', fill=INK, font=self._font, tags=tag)
+            pct = self.canvas.create_text(0, 0, text='', anchor='e', fill=MUTED, font=self._font, tags=tag)
             st = self.canvas.create_text(0, 0, text='Queued', anchor='w', fill=MUTED, font=self._font, tags=tag)
             self.rows.append({'bg': bg, 'nm': nm, 'sz': sz, 'pipe': pipe, 'pct': pct, 'st': st,
-                              'state': None, 'alt': i % 2})
+                              'state': None, 'alt': i % 2, 'frac': 0.0})
         self.canvas.yview_moveto(0)
         self._layout()
 
@@ -264,25 +361,26 @@ class FileList(tk.Frame):
         n = len(self.rows)
         s = self.scale
         self.canvas.configure(scrollregion=(0, 0, w, n * self.row_h))
-        status_w, bar_w, size_w, pad = round(150 * s), round(190 * s), round(74 * s), round(10 * s)
+        status_w, pct_w, bar_w, size_w, pad = round(150 * s), round(40 * s), round(180 * s), round(72 * s), round(10 * s)
         stat_x = w - pad - status_w
-        bar1 = stat_x - pad
+        pct_r = stat_x - pad
+        bar1 = pct_r - pct_w - round(6 * s)
         bar0 = bar1 - bar_w
         size_r = bar0 - pad
         name_w = size_r - size_w - 2 * pad
+        bar_h = round(14 * s)
         for i, r in enumerate(self.rows):
             y, h = i * self.row_h, self.row_h
+            mid = y + h // 2
             self.canvas.coords(r['bg'], 0, y, w, y + h)
-            self.canvas.coords(r['nm'], pad, y + h // 2)
+            self.canvas.coords(r['nm'], pad, mid)
             self.canvas.itemconfigure(r['nm'], text=self._fit(self.names[i], max(name_w, 40)))
-            self.canvas.coords(r['sz'], size_r, y + h // 2)
-            bar_h = round(16 * s)
+            self.canvas.coords(r['sz'], size_r, mid)
             top = y + (h - bar_h) // 2
             r['pipe'].layout(bar0, top, bar1, top + bar_h)
-            r['pipe'].set_segments([(0, r.get('frac') or 0.0, 1)])
-            self.canvas.coords(r['pct'], (bar0 + bar1) // 2, y + h // 2)
-            self.canvas.tag_raise(r['pct'])
-            self.canvas.coords(r['st'], stat_x, y + h // 2)
+            r['pipe'].set_segments([(0, r['frac'], 1)])
+            self.canvas.coords(r['pct'], pct_r, mid)
+            self.canvas.coords(r['st'], stat_x, mid)
         self.select(self._sel)
 
     def update_row(self, i, size, frac, label, status, kind):
@@ -294,15 +392,19 @@ class FileList(tk.Frame):
         r['frac'] = frac
         c = self.canvas
         c.itemconfigure(r['sz'], text=size)
-        c.itemconfigure(r['pct'], text=label)
-        c.itemconfigure(r['st'], text=status, fill={'done': ACCENT, 'failed': RED, 'active': TEXT}.get(kind, MUTED))
+        c.itemconfigure(r['pct'], text=label, fill=TEXT if kind == 'active' else MUTED)
+        c.itemconfigure(r['st'], text=status, fill={'done': DONE, 'failed': RED, 'active': TEXT}.get(kind, MUTED))
         r['pipe'].set_segments([(0, frac, 1)])
-        c.tag_raise(r['pct'])
 
     def select(self, index):
         self._sel = index
         for i, r in enumerate(self.rows):
             self.canvas.itemconfigure(r['bg'], fill=SELECTED if i == index else (RAISED if r['alt'] else BG))
+
+    def follow(self, index):
+        """Bring a row into view on the app's own initiative, unless the user took over scrolling."""
+        if not self.pinned:
+            self.see(index)
 
     def see(self, index):
         if not 0 <= index < len(self.rows):

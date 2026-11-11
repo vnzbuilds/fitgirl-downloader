@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import threading
@@ -11,7 +12,7 @@ from tkinter import ttk, messagebox, filedialog
 from fitgirl_parser import FitGirlParser, DOWNLOADABLE_HOSTS
 from downloader import DownloadEngine, DONE, FAILED, DOWNLOADING, RESOLVING
 from extractor import ArchiveExtractor
-from pipebars import PipeProgress, CutBar, FileMap, FileList
+from pipebars import PipeProgress, CutBar, FileMap, FileList, FlatScrollbar
 
 # If running as a frozen PyInstaller executable, set working dir to the exe location
 if getattr(sys, 'frozen', False):
@@ -91,19 +92,22 @@ def safe_name(name):
 
 
 class Palette:
-    """One graphite base, one emerald accent. Amber and red are reserved for real warnings and errors."""
+    """Graphite and a quiet cool grey. Jade appears only on progress and finished work; amber and red
+    are reserved for real warnings and errors. The primary action is light, not coloured."""
     BG = "#0b0d10"
-    RAISED = "#14181e"      # hover wash and zebra rows
+    RAISED = "#12161c"      # hover wash and zebra rows
     LINE = "#222730"        # hairlines and idle underlines
     LINE_STRONG = "#343a45"
     TEXT = "#e8eaed"
     MUTED = "#8a919c"
     FAINT = "#5c636e"       # disabled only
-    ACCENT = "#3ddc97"
-    ACCENT_HOVER = "#62e8ae"
-    ACCENT_PRESS = "#2fb97d"
-    ACCENT_DIM = "#17493a"
-    ON_ACCENT = "#06231a"
+    FOCUS = "#aab3c2"       # focus underline
+    ACCENT = "#86c9a8"      # finished work and success text
+    ACCENT_DIM = "#2a3242"  # text selection and selected rows
+    PRIMARY = "#e6e8ec"
+    PRIMARY_HOVER = "#ffffff"
+    PRIMARY_PRESS = "#c5c9d1"
+    ON_PRIMARY = "#0e1014"
     AMBER = "#e0a43a"
     RED = "#ef6b63"
     RED_DARK = "#8f2f2a"
@@ -132,8 +136,8 @@ def _pick_fonts(root):
 class FlatButton(tk.Label):
     """Flat rectangular button. Primary is solid; secondary is outlined; ghost is text only."""
     VARIANTS = {
-        'primary': dict(bg=P.ACCENT, hover=P.ACCENT_HOVER, press=P.ACCENT_PRESS, fg=P.ON_ACCENT,
-                        fg_hover=P.ON_ACCENT, border=P.ACCENT),
+        'primary': dict(bg=P.PRIMARY, hover=P.PRIMARY_HOVER, press=P.PRIMARY_PRESS, fg=P.ON_PRIMARY,
+                        fg_hover=P.ON_PRIMARY, border=P.PRIMARY),
         'secondary': dict(bg=P.BG, hover=P.RAISED, press=P.LINE, fg=P.TEXT,
                           fg_hover=P.TEXT, border=P.LINE_STRONG),
         'ghost': dict(bg=P.BG, hover=P.RAISED, press=P.LINE, fg=P.MUTED,
@@ -209,7 +213,7 @@ class Underlined(tk.Frame):
     def track(self, widget):
         def focus(on):
             self._focused = on
-            self.line.configure(bg=P.ACCENT if on else P.LINE)
+            self.line.configure(bg=P.FOCUS if on else P.LINE)
         widget.bind('<FocusIn>', lambda e: focus(True), add='+')
         widget.bind('<FocusOut>', lambda e: focus(False), add='+')
         widget.bind('<Enter>', lambda e: None if self._focused else self.line.configure(bg=P.LINE_STRONG), add='+')
@@ -240,7 +244,9 @@ class DownloaderApp:
 
         self.root.title(APP_NAME)
         sh = self.root.winfo_screenheight()
-        self.root.geometry(f"{px(940)}x{min(px(900), sh - 90)}")
+        w, h = px(940), min(px(900), sh - 110)
+        sw = self.root.winfo_screenwidth()
+        self.root.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - 24)}")
         self.root.minsize(px(800), px(680))
         self.root.configure(bg=P.BG)
         self._load_logo()
@@ -261,6 +267,10 @@ class DownloaderApp:
         self.state = 'idle'         # idle | analysing | downloading | extracting
         self.sel = None             # file picked by the user; None follows the active download
         self._conn_rows = []
+        self._followed = None       # last file the list scrolled to on its own
+        self._owned = None          # (base, folder) this app created, the only thing it may delete
+        self._deleting = False
+        self._extract_thread = None
         self._speed = 0.0
         self._last_bytes = 0
         self._last_tick = 0.0
@@ -449,6 +459,10 @@ class DownloaderApp:
         self.btn_extract = FlatButton(line, "Extract now", variant='ghost', command=self.on_extract_now,
                                       padx=10, pady=4)
         self.btn_extract.pack(side='right', padx=(0, px(4)))
+        self.btn_delete = FlatButton(line, "Delete files", variant='danger', command=self.on_delete,
+                                     padx=10, pady=4)
+        self.btn_delete.pack(side='right', padx=(0, px(8)))
+        self.btn_delete.config(state='disabled')
         self.status_var = tk.StringVar(value="Ready.")
         self.lbl_status = tk.Label(line, textvariable=self.status_var, font=(UI_FONT, 10), bg=P.BG,
                                    fg=P.MUTED, anchor='w')
@@ -460,10 +474,10 @@ class DownloaderApp:
         self.log_text = tk.Text(log_frame, height=3, font=(MONO_FONT, 9), wrap='word', bg=P.BG, fg=P.TEXT,
                                 relief='flat', bd=0, padx=0, pady=0, highlightthickness=0, state='disabled',
                                 selectbackground=P.ACCENT_DIM, spacing1=2)
-        log_scroll = ttk.Scrollbar(log_frame, orient='vertical', command=self.log_text.yview)
+        log_scroll = FlatScrollbar(log_frame, self.log_text.yview, width=px(10))
         self.log_text.configure(yscrollcommand=log_scroll.set)
         self.log_text.pack(side='left', fill='both', expand=True)
-        log_scroll.pack(side='right', fill='y', padx=(px(6), 0))
+        log_scroll.pack(side='right', fill='y', padx=(px(8), 0))
         for tag, color in (('ts', P.FAINT), ('info', P.MUTED), ('ok', P.ACCENT), ('warn', P.AMBER), ('err', P.RED)):
             self.log_text.tag_configure(tag, foreground=color)
         tk.Frame(page, bg=P.LINE, height=1).pack(fill='x', side='bottom', pady=(px(10), px(10)))
@@ -493,10 +507,10 @@ class DownloaderApp:
             self.conn_tree.heading(col, text=text, anchor=anchor)
             self.conn_tree.column(col, width=px(w), minwidth=px(36), anchor=anchor, stretch=grow)
         self.conn_tree.tag_configure('alt', background=P.RAISED)
-        conn_scroll = ttk.Scrollbar(conn_frame, orient='vertical', command=self.conn_tree.yview)
+        conn_scroll = FlatScrollbar(conn_frame, self.conn_tree.yview, width=px(10))
         self.conn_tree.configure(yscrollcommand=conn_scroll.set)
         self.conn_tree.pack(side='left', fill='x', expand=True)
-        conn_scroll.pack(side='right', fill='y', padx=(px(6), 0))
+        conn_scroll.pack(side='right', fill='y', padx=(px(8), 0))
 
         # --- parts list, a pipe bar in every row
         list_frame = tk.Frame(page, bg=P.BG)
@@ -538,6 +552,9 @@ class DownloaderApp:
         else:
             self.btn_main.config(text="Stop", variant='danger', state='normal')
         self.btn_extract.config(state='normal' if state == 'idle' else 'disabled')
+        busy = state in ('downloading', 'extracting')
+        self.btn_delete.config(text="Cancel and delete" if busy else "Delete files",
+                               state='normal' if self._owned and os.path.isdir(self._owned[1]) else 'disabled')
 
     def _save_settings(self):
         self.settings.update(dest=self.dest_var.get().strip(), mirror=self.combo_mirror.get(), connections=int(self.combo_conns.get()),
@@ -559,6 +576,93 @@ class DownloaderApp:
         folder = filedialog.askdirectory(initialdir=self.dest_var.get())
         if folder:
             self.dest_var.set(os.path.normpath(folder))
+
+    def on_delete(self):
+        """Cancel whatever is running and remove the download folder this app created."""
+        if self._deleting or not self._owned:
+            return
+        base, folder = self._owned
+        norm = os.path.normpath(folder)
+        # Only ever delete the game folder directly inside the chosen download folder.
+        if (not os.path.isdir(norm) or len(norm) <= 3
+                or os.path.normcase(os.path.dirname(norm)) != os.path.normcase(os.path.normpath(base))):
+            self._status("Nothing to delete.", P.AMBER)
+            return
+        files, size = 0, 0
+        for root_dir, _, names in os.walk(norm):
+            for name in names:
+                files += 1
+                try:
+                    size += os.path.getsize(os.path.join(root_dir, name))
+                except OSError:
+                    pass
+        running = ("The download will be cancelled first.\n\n" if self.state in ('downloading', 'extracting') else "")
+        if not messagebox.askyesno(
+                "Delete this download?",
+                f"{running}This permanently deletes the folder and everything in it:\n\n{norm}\n"
+                f"{files} files, {format_bytes(size)}\n\nThere is no undo.",
+                icon='warning', default='no'):
+            return
+
+        self._deleting = True
+        self.btn_delete.config(state='disabled')
+        self.btn_main.config(state='disabled')
+        self._status("Deleting...", P.AMBER)
+        engine, extract_thread = self.engine, self._extract_thread
+
+        def work():
+            if engine and not engine.finished.is_set():
+                engine.stop()
+                engine.wait(20)
+            self.extractor.cancel()
+            if extract_thread and extract_thread.is_alive():
+                extract_thread.join(10)
+            error = None
+            for _ in range(6):
+                try:
+                    shutil.rmtree(norm)
+                    error = None
+                    break
+                except FileNotFoundError:
+                    error = None
+                    break
+                except OSError as exc:
+                    error = exc
+                    time.sleep(0.7)
+            self._ui(self._after_delete, norm, error)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_delete(self, folder, error):
+        self._deleting = False
+        self.engine = None
+        self.sel = None
+        self._followed = None
+        self._conn_rows = []
+        self.conn_tree.delete(*self.conn_tree.get_children())
+        self.file_list.set_rows([])
+        self.file_map.set_count(0)
+        self.cut_bar.set([])
+        self.lbl_cut.config(text="Start positions and download progress by connections")
+        self.lbl_cut_size.config(text="")
+        self.progress.set(0)
+        self.val_pct.config(text="0%")
+        self.val_files.config(text="0 / 0")
+        self.val_speed.config(text="--")
+        self.val_eta.config(text="--:--")
+        self.val_size.config(text="0 B")
+        self.val_conns.config(text="0")
+        self.lbl_empty.place(relx=0.5, rely=0.5, anchor='center')
+        self.parsed = self.parsed_text = None       # next Download reads the page again
+        if error:
+            self._set_state('idle')
+            self._status(f"Could not delete everything: {error}", P.RED)
+            self.log(f"Delete failed for {folder}: {error}", 'err')
+            return
+        self._owned = None
+        self.folder = None
+        self._set_state('idle')
+        self._status("Deleted the download folder.", P.MUTED)
+        self.log(f"Deleted {folder}", 'warn')
 
     def on_open_folder(self):
         target = self.folder if self.folder and os.path.isdir(self.folder) else self.dest_var.get().strip()
@@ -646,6 +750,8 @@ class DownloaderApp:
         self.file_list.set_rows(names)
         self.file_map.set_count(len(names))
         self.sel = None
+        self._followed = None
+        self._owned = (base, self.folder)
         self._conn_rows = []
         self.conn_tree.delete(*self.conn_tree.get_children())
         self.lbl_empty.place_forget()
@@ -653,14 +759,14 @@ class DownloaderApp:
         self._speed, self._last_bytes, self._last_tick = 0.0, None, time.time()
         self._started = time.time()
         self._set_state('downloading')
-        self._status(f"Downloading {len(items)} parts from {mirror} into {self.folder}", P.ACCENT)
+        self._status(f"Downloading {len(items)} parts from {mirror} into {self.folder}", P.TEXT)
         self.log(f"Downloading {len(items)} parts from {mirror} to {self.folder}")
         self.engine.start()
         self.root.after(TICK_MS, self._tick)
 
     def _tick(self):
         engine = self.engine
-        if engine is None or self.state != 'downloading':
+        if engine is None or self.state != 'downloading' or self._deleting:
             return
         snap = engine.snapshot()
         now = time.time()
@@ -735,8 +841,9 @@ class DownloaderApp:
         job = self.engine.jobs[idx]
         self.file_map.select(idx)
         self.file_list.select(idx)
-        if self.sel is None:
-            self.file_list.see(idx)
+        if self.sel is None and idx != self._followed:
+            self._followed = idx
+            self.file_list.follow(idx)
         view = job.view()
         size = job.size or 0
         self.lbl_cut.config(text=f"Start positions and download progress by connections: {job.name}")
@@ -767,6 +874,8 @@ class DownloaderApp:
 
     def _on_engine_done(self):
         engine = self.engine
+        if self._deleting:
+            return
         self._refresh_rows()
         self.val_speed.config(text="--")
         self.val_eta.config(text="--:--")
@@ -827,7 +936,8 @@ class DownloaderApp:
                 folder, delete_after=delete_after, log=self.log,
                 on_progress=lambda pct, text: self._ui(self._extraction_progress, pct, text))
             self._ui(self._extraction_done, folder, ok, msg)
-        threading.Thread(target=work, daemon=True).start()
+        self._extract_thread = threading.Thread(target=work, daemon=True)
+        self._extract_thread.start()
 
     def _extraction_progress(self, pct, text):
         if self.state != 'extracting':
@@ -837,6 +947,8 @@ class DownloaderApp:
         self._status(f"Extracting {text[:90]}", P.AMBER)
 
     def _extraction_done(self, folder, ok, msg):
+        if self._deleting:
+            return
         self._set_state('idle')
         if ok:
             self.progress.set(100)
