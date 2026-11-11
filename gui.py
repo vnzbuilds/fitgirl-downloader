@@ -434,7 +434,7 @@ class DownloaderApp:
         row = tk.Frame(cell, bg=P.BG)
         row.pack(fill='x')
         tk.Label(row, text="Mirror", bg=P.BG, fg=P.MUTED, font=(UI_FONT, 10)).pack(side='left', padx=(0, px(8)))
-        wrap, self.combo_mirror = self._combo(row, [AUTO], AUTO, 20)
+        wrap, self.combo_mirror = self._combo(row, [AUTO, 'FileKeeper', 'Pixeldrain'], self.settings.get('mirror', AUTO), 20)
         wrap.pack(side='left')
         tk.Label(row, text="Connections per file", bg=P.BG, fg=P.MUTED,
                  font=(UI_FONT, 10)).pack(side='left', padx=(px(22), px(8)))
@@ -550,7 +550,7 @@ class DownloaderApp:
         self.btn_extract.config(state='normal' if state == 'idle' else 'disabled')
 
     def _save_settings(self):
-        self.settings.update(dest=self.dest_var.get().strip(), connections=int(self.combo_conns.get()),
+        self.settings.update(dest=self.dest_var.get().strip(), mirror=self.combo_mirror.get(), connections=int(self.combo_conns.get()),
                              files=int(self.combo_files.get()), extract=self.extract_var.get(),
                              delete_archives=self.delete_var.get())
         save_settings(self.settings)
@@ -623,8 +623,13 @@ class DownloaderApp:
         self.parsed, self.parsed_text = result, text
         keep = self.combo_mirror.get()
         self.combo_mirror['values'] = [AUTO] + usable
-        self.combo_mirror.set(keep if keep in usable else AUTO)
+        if keep not in usable and keep != AUTO:
+            self.log(f"{keep} is not on this page, using {usable[0]} instead.", 'warn')
+            self.combo_mirror.set(AUTO)
         self.log(f"{result['title']}: " + ", ".join(f"{h} ({len(links[h])} parts)" for h in usable))
+        skipped = [h for h in links if h not in usable and 'Paste' not in h]
+        if skipped:
+            self.log("Not usable without a browser: " + ", ".join(skipped))
         self._start_download()
 
     # --------------------------------------------------------------- download
