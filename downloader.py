@@ -96,6 +96,15 @@ class FileJob:
         self.last_error = ''
         self.fatal = False
 
+    def view(self):
+        """Snapshot for the UI: [(start, position, end, active)] per connection range, by start."""
+        with self.lock:
+            segs = [(g.start, g.pos, g.end, g.owned) for g in self.segments]
+        if not segs and self.size:
+            segs = [(0, self.size if self.status == DONE else self.done, self.size,
+                     self.status == DOWNLOADING and self.conns > 0)]
+        return sorted(segs)
+
 
 class DownloadEngine:
     def __init__(self, items, dest_dir, resolver, connections=8, parallel_files=2, log=None):

@@ -11,6 +11,7 @@ from tkinter import ttk, messagebox, filedialog
 from fitgirl_parser import FitGirlParser, DOWNLOADABLE_HOSTS
 from downloader import DownloadEngine, DONE, FAILED, DOWNLOADING, RESOLVING
 from extractor import ArchiveExtractor
+from pipebars import PipeProgress, CutBar, FileMap, FileList
 
 # If running as a frozen PyInstaller executable, set working dir to the exe location
 if getattr(sys, 'frozen', False):
@@ -226,42 +227,6 @@ class Field(Underlined):
         self.track(self.entry)
 
 
-class ProgressLine(tk.Canvas):
-    """4px line with an eased fill. Two rectangles, moved with coords(), never redrawn."""
-
-    def __init__(self, parent, height=4):
-        self._h = px(height)
-        super().__init__(parent, height=self._h, bg=P.BG, highlightthickness=0, bd=0)
-        self._track = self.create_rectangle(0, 0, 0, self._h, fill=P.LINE, width=0)
-        self._fill = self.create_rectangle(0, 0, 0, self._h, fill=P.ACCENT, width=0)
-        self._target = self._shown = 0.0
-        self._job = None
-        self.bind('<Configure>', lambda e: self._layout())
-
-    def _layout(self):
-        w = self.winfo_width()
-        self.coords(self._track, 0, 0, w, self._h)
-        self.coords(self._fill, 0, 0, w * self._shown / 100, self._h)
-
-    def set(self, value):
-        self._target = max(0.0, min(100.0, float(value)))
-        if self._target < self._shown:      # jumps backwards (a new phase) snap instead of sliding
-            self._shown = self._target
-            self._layout()
-            return
-        if self._job is None:
-            self._step()
-
-    def _step(self):
-        self._job = None
-        diff = self._target - self._shown
-        self._shown = self._target if abs(diff) < 0.2 else self._shown + diff * 0.25
-        self._layout()
-        if self._shown != self._target:
-            self._job = self.after(16, self._step)
-
-
-# ---------------------------------------------------------------------- app
 # ---------------------------------------------------------------------- app
 class DownloaderApp:
     """One window, one flow: paste a link, press Download. The app fetches the parts with its own
@@ -275,8 +240,8 @@ class DownloaderApp:
 
         self.root.title(APP_NAME)
         sh = self.root.winfo_screenheight()
-        self.root.geometry(f"{px(900)}x{min(px(780), sh - 90)}")
-        self.root.minsize(px(760), px(620))
+        self.root.geometry(f"{px(940)}x{min(px(900), sh - 90)}")
+        self.root.minsize(px(800), px(680))
         self.root.configure(bg=P.BG)
         self._load_logo()
 
@@ -294,7 +259,8 @@ class DownloaderApp:
         self.engine = None
         self.folder = None          # folder of the current / last download
         self.state = 'idle'         # idle | analysing | downloading | extracting
-        self._rows = {}             # tree row cache, so only changed rows are redrawn
+        self.sel = None             # file picked by the user; None follows the active download
+        self._conn_rows = []
         self._speed = 0.0
         self._last_bytes = 0
         self._last_tick = 0.0
@@ -307,13 +273,18 @@ class DownloaderApp:
             self.log("7-Zip was not found, so automatic extraction is off. Install 7-Zip to enable it.", 'warn')
 
     def _load_logo(self):
+        """Window icon plus a crisp header logo from pre-rendered sizes. Fails soft if assets are missing."""
         self.logo_small = None
         try:
-            icon = tk.PhotoImage(file=resource_path(os.path.join("assets", "logo.png")))
+            icon = tk.PhotoImage(file=resource_path(os.path.join("assets", "logo_256.png")))
             self.root.iconphoto(True, icon)
-            factor = max(1, icon.width() // px(30))
-            self.logo_small = icon.subsample(factor, factor)
             self._logo_ref = icon
+        except Exception:
+            pass
+        try:
+            want = 34 * SCALE
+            size = next((n for n in (32, 40, 48, 64, 96) if n >= want), 96)
+            self.logo_small = tk.PhotoImage(file=resource_path(os.path.join("assets", f"logo_{size}.png")))
         except Exception:
             pass
         try:
@@ -468,7 +439,7 @@ class DownloaderApp:
         self.val_size = self._stat(stats, "Downloaded", "0 B")
         self.val_conns = self._stat(stats, "Connections", "0")
 
-        self.progress = ProgressLine(page)
+        self.progress = PipeProgress(page, height=px(22))
         self.progress.pack(fill='x', pady=(0, px(10)))
 
         line = tk.Frame(page, bg=P.BG)
@@ -486,7 +457,7 @@ class DownloaderApp:
         # --- activity log (packed first from the bottom so the parts list takes the slack)
         log_frame = tk.Frame(page, bg=P.BG)
         log_frame.pack(fill='x', side='bottom')
-        self.log_text = tk.Text(log_frame, height=5, font=(MONO_FONT, 9), wrap='word', bg=P.BG, fg=P.TEXT,
+        self.log_text = tk.Text(log_frame, height=3, font=(MONO_FONT, 9), wrap='word', bg=P.BG, fg=P.TEXT,
                                 relief='flat', bd=0, padx=0, pady=0, highlightthickness=0, state='disabled',
                                 selectbackground=P.ACCENT_DIM, spacing1=2)
         log_scroll = ttk.Scrollbar(log_frame, orient='vertical', command=self.log_text.yview)
@@ -497,23 +468,42 @@ class DownloaderApp:
             self.log_text.tag_configure(tag, foreground=color)
         tk.Frame(page, bg=P.LINE, height=1).pack(fill='x', side='bottom', pady=(px(10), px(10)))
 
-        # --- parts list
-        tree_frame = tk.Frame(page, bg=P.BG)
-        tree_frame.pack(fill='both', expand=True)
-        self.tree = ttk.Treeview(tree_frame, columns=('name', 'size', 'pct', 'status'), show='headings',
-                                 selectmode='browse')
-        for col, text, w, grow, anchor in (('name', 'Part', 380, True, 'w'), ('size', 'Size', 90, False, 'e'),
-                                           ('pct', 'Progress', 80, False, 'e'), ('status', 'Status', 200, False, 'w')):
-            self.tree.heading(col, text=text, anchor=anchor)
-            self.tree.column(col, width=px(w), minwidth=px(70), anchor=anchor, stretch=grow)
-        self.tree.tag_configure('alt', background=P.RAISED)
-        self.tree.tag_configure('done', foreground=P.ACCENT)
-        self.tree.tag_configure('failed', foreground=P.RED)
-        scrollbar = ttk.Scrollbar(tree_frame, orient='vertical', command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scrollbar.set)
-        self.tree.pack(side='left', fill='both', expand=True)
-        scrollbar.pack(side='right', fill='y', padx=(px(6), 0))
-        self.lbl_empty = tk.Label(tree_frame, text="Nothing queued yet.\nCopy a game page link from "
+        # --- one block per file, then the IDM-style strip cut at every connection
+        tk.Label(page, text="All parts, one block per file. Click a block or a row to inspect it.",
+                 font=(UI_FONT, 9), bg=P.BG, fg=P.MUTED, anchor='w').pack(fill='x')
+        self.file_map = FileMap(page, self._on_pick, height=px(14))
+        self.file_map.pack(fill='x', pady=(px(4), px(10)))
+
+        head = tk.Frame(page, bg=P.BG)
+        head.pack(fill='x')
+        self.lbl_cut = tk.Label(head, text="Start positions and download progress by connections",
+                                font=(UI_FONT, 9), bg=P.BG, fg=P.MUTED, anchor='w')
+        self.lbl_cut.pack(side='left')
+        self.lbl_cut_size = tk.Label(head, text="", font=(MONO_FONT, 9), bg=P.BG, fg=P.MUTED)
+        self.lbl_cut_size.pack(side='right')
+        self.cut_bar = CutBar(page, height=px(22))
+        self.cut_bar.pack(fill='x', pady=(px(4), px(8)))
+
+        conn_frame = tk.Frame(page, bg=P.BG)
+        conn_frame.pack(fill='x', pady=(0, px(10)))
+        self.conn_tree = ttk.Treeview(conn_frame, columns=('n', 'down', 'range', 'info'), show='headings',
+                                      height=3, selectmode='none')
+        for col, text, w, grow, anchor in (('n', 'N.', 40, False, 'w'), ('down', 'Downloaded', 120, False, 'w'),
+                                           ('range', 'Range', 170, False, 'w'), ('info', 'Info', 300, True, 'w')):
+            self.conn_tree.heading(col, text=text, anchor=anchor)
+            self.conn_tree.column(col, width=px(w), minwidth=px(36), anchor=anchor, stretch=grow)
+        self.conn_tree.tag_configure('alt', background=P.RAISED)
+        conn_scroll = ttk.Scrollbar(conn_frame, orient='vertical', command=self.conn_tree.yview)
+        self.conn_tree.configure(yscrollcommand=conn_scroll.set)
+        self.conn_tree.pack(side='left', fill='x', expand=True)
+        conn_scroll.pack(side='right', fill='y', padx=(px(6), 0))
+
+        # --- parts list, a pipe bar in every row
+        list_frame = tk.Frame(page, bg=P.BG)
+        list_frame.pack(fill='both', expand=True)
+        self.file_list = FileList(list_frame, UI_FONT, SCALE, on_select=self._on_pick)
+        self.file_list.pack(fill='both', expand=True)
+        self.lbl_empty = tk.Label(list_frame, text="Nothing queued yet.\nCopy a game page link from "
                                   "fitgirl-repacks.site, paste it above and press Download.",
                                   justify='center', font=(UI_FONT, 10), bg=P.BG, fg=P.MUTED)
         self.lbl_empty.place(relx=0.5, rely=0.5, anchor='center')
@@ -652,11 +642,12 @@ class DownloaderApp:
         self.engine = DownloadEngine(items, self.folder, self.parser.resolve,
                                      connections=int(self.combo_conns.get()),
                                      parallel_files=int(self.combo_files.get()), log=self.log)
-        self.tree.delete(*self.tree.get_children())
-        self._rows = {}
-        for i, job in enumerate(self.engine.jobs):
-            self.tree.insert('', 'end', iid=str(i), values=(job.name, '', '', job.status),
-                             tags=('alt',) if i % 2 else ())
+        names = [job.name for job in self.engine.jobs]
+        self.file_list.set_rows(names)
+        self.file_map.set_count(len(names))
+        self.sel = None
+        self._conn_rows = []
+        self.conn_tree.delete(*self.conn_tree.get_children())
         self.lbl_empty.place_forget()
 
         self._speed, self._last_bytes, self._last_tick = 0.0, None, time.time()
@@ -701,28 +692,78 @@ class DownloaderApp:
         else:
             self.root.after(TICK_MS, self._tick)
 
+    def _on_pick(self, index):
+        self.sel = index
+        self._refresh_views()
+
+    def _active_index(self):
+        jobs = self.engine.jobs
+        if self.sel is not None and 0 <= self.sel < len(jobs):
+            return self.sel
+        for i, job in enumerate(jobs):
+            if job.status in (DOWNLOADING, RESOLVING):
+                return i
+        for i in range(len(jobs) - 1, -1, -1):
+            if jobs[i].status == DONE:
+                return i
+        return 0
+
     def _refresh_rows(self):
-        active = None
+        fractions = []
         for i, job in enumerate(self.engine.jobs):
-            pct = f"{job.done / job.size * 100:.0f}%" if job.size else ""
-            status = job.status
-            if status == FAILED and job.error:
-                status = f"Failed: {job.error}"
-            elif status == DOWNLOADING and job.conns:
-                status = f"Downloading ({job.conns})"
-            values = (job.name, format_bytes(job.size) if job.size else "", pct, status)
-            if self._rows.get(i) != values:
-                self._rows[i] = values
-                tags = ['alt'] if i % 2 else []
-                if job.status == DONE:
-                    tags.append('done')
-                elif job.status == FAILED:
-                    tags.append('failed')
-                self.tree.item(str(i), values=values, tags=tags)
-            if active is None and job.status in (DOWNLOADING, RESOLVING):
-                active = i
-        if active is not None and not self.tree.selection():
-            self.tree.see(str(active))
+            frac = min(1.0, job.done / job.size) if job.size else 0.0
+            fractions.append(frac)
+            status, kind = job.status, 'idle'
+            if job.status == DONE:
+                kind = 'done'
+            elif job.status == FAILED:
+                status, kind = (f"Failed: {job.error}" if job.error else "Failed"), 'failed'
+            elif job.status == DOWNLOADING:
+                status, kind = (f"Downloading, {job.conns}" if job.conns else "Downloading"), 'active'
+            elif job.status == RESOLVING:
+                kind = 'active'
+            self.file_list.update_row(i, format_bytes(job.size) if job.size else "", frac,
+                                      f"{frac * 100:.0f}%" if job.size else "", status, kind)
+        self.file_map.set_progress(fractions)
+        self._refresh_views()
+
+    def _refresh_views(self):
+        """Cut bar and connection table for the picked file (or the one currently downloading)."""
+        if not self.engine or not self.engine.jobs:
+            return
+        idx = self._active_index()
+        job = self.engine.jobs[idx]
+        self.file_map.select(idx)
+        self.file_list.select(idx)
+        if self.sel is None:
+            self.file_list.see(idx)
+        view = job.view()
+        size = job.size or 0
+        self.lbl_cut.config(text=f"Start positions and download progress by connections: {job.name}")
+        self.lbl_cut_size.config(text=f"{format_bytes(job.done)} / {format_bytes(size)}" if size else "")
+        self.cut_bar.set([(a / size, p / size, e / size) for a, p, e, _ in view] if size else [])
+
+        rows = []
+        for n, (a, p, e, active) in enumerate(view, 1):
+            if p >= e:
+                info = "Finished"
+            elif active:
+                info = "Receiving data"
+            elif job.status == DOWNLOADING:
+                info = "Waiting for a connection"
+            else:
+                info = job.status
+            rows.append((str(n), format_bytes(p - a), f"{a / 1048576:.0f} to {e / 1048576:.0f} MB", info))
+        if rows != self._conn_rows:
+            if len(rows) != len(self._conn_rows):
+                self.conn_tree.delete(*self.conn_tree.get_children())
+                for n, row in enumerate(rows):
+                    self.conn_tree.insert('', 'end', iid=str(n), values=row, tags=('alt',) if n % 2 else ())
+            else:
+                for n, row in enumerate(rows):
+                    if row != self._conn_rows[n]:
+                        self.conn_tree.item(str(n), values=row)
+            self._conn_rows = rows
 
     def _on_engine_done(self):
         engine = self.engine

@@ -5,6 +5,7 @@ Paste a FitGirl Repacks page link and press **Download**. The app finds the part
 ## Features
 
 - **Built-in segmented downloader** - several connections per file and several files at once; an idle connection takes over half of the largest unfinished range, so one slow connection never holds a part back
+- **IDM-style progress** - glossy green pipe bars: overall, one block per file, a strip cut at every connection's start position with a live connection table, and a bar in every file row
 - **Resume** - progress is saved next to each part (`.part` + `.part.json`); stop, close the app or lose the connection and it carries on where it left off
 - **Real files only** - every part's first bytes are checked, so an ads page or HTML error is rejected instead of being saved as a broken `.rar`
 - **Expired links refresh themselves** - a fresh link is requested and the transfer continues
