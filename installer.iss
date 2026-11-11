@@ -1,10 +1,10 @@
 ; Inno Setup script. Build with: ISCC.exe installer.iss  (or run build_exe.bat)
-#define AppName "FitGirl to IDM"
-#define AppVersion "2.0.0"
-#define AppExe "FitGirlToIDM.exe"
+#define AppName "FitGirl Downloader"
+#define AppVersion "3.0.0"
+#define AppExe "FitGirlDownloader.exe"
 
 [Setup]
-AppId={{6B1D2C2E-7C57-4D0E-9E0C-3F8B2E4A91C7}
+AppId={{E2A7F3B4-5C19-4E7B-A6D2-91C0B7D4F3A8}
 AppName={#AppName}
 AppVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
@@ -14,7 +14,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=installer
-OutputBaseFilename=FitGirlToIDM-Setup-{#AppVersion}
+OutputBaseFilename=FitGirlDownloader-Setup-{#AppVersion}
 SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2
@@ -27,7 +27,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "dist\FitGirlToIDM\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\FitGirlDownloader\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

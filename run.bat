@@ -1,4 +1,3 @@
 @echo off
-title FitGirl Downloader & Monitor
-start pythonw gui.py
-exit
+cd /d "%~dp0"
+start "" pythonw gui.py

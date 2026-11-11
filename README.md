@@ -1,95 +1,60 @@
-# FITGIRL TO IDM
+# FitGirl Downloader
 
-<p align="center">
-  <img src="docs/fitgirl-to-idm-hero.png" alt="FITGIRL TO IDM - FitGirl repack links straight into Internet Download Manager" width="920"/>
-</p>
-
-<p align="center"><strong>DOWNLOAD. YOUR WAY.</strong></p>
-
-Paste a FitGirl Repacks page and every part goes straight into Internet Download Manager. No browser, no countdowns, no import step. The app then watches IDM finish the parts and unpacks the repack for you.
-
-Direct links are resolved by the app itself. FileKeeper parts, which IDM alone gets a 403 on, are served to IDM through a small relay on `127.0.0.1` that adds the browser headers the host expects.
+Paste a FitGirl Repacks page link and press **Download**. The app finds the parts, downloads them with its own multi-connection engine and unpacks them when the last one lands. No IDM, no browser, no import step.
 
 ## Features
 
-- **One-click hand-off** - *Send to IDM* queues every part and starts the queue
-- **Mirror picker** - FileKeeper, DataNodes, Pixeldrain, FuckingFast, MediaFire and more, with a live filter
-- **Relay for 403 hosts** - IDM keeps its multi-connection speed; expired links are refreshed on the fly
-- **Live monitor** - progress, speed, ETA and parts finished, read from the download folder
-- **Auto-extract** - unpacks all RAR parts with 7-Zip or WinRAR, optionally deleting the parts afterwards
-- **Other exports** - `.ef2`, `.txt` and `.bat` if you would rather import by hand
+- **Built-in segmented downloader** - several connections per file and several files at once; an idle connection takes over half of the largest unfinished range, so one slow connection never holds a part back
+- **Resume** - progress is saved next to each part (`.part` + `.part.json`); stop, close the app or lose the connection and it carries on where it left off
+- **Real files only** - every part's first bytes are checked, so an ads page or HTML error is rejected instead of being saved as a broken `.rar`
+- **Expired links refresh themselves** - a fresh link is requested and the transfer continues
+- **Auto-extract** - unpacks all archive sets with the bundled 7-Zip, optionally deleting the archives afterwards
+- **Paste anything** - a repack page URL, or a list of hoster links copied from a paste
 
-<p align="center">
-  <img src="docs/screenshot-links.png" alt="Links page - pick a mirror and send the parts to IDM" width="760"/>
-</p>
+## Mirrors
+
+| Mirror | Status |
+| --- | --- |
+| FileKeeper | Supported, used by default. Ranges and 16 parallel connections work. |
+| Pixeldrain, direct file links | Supported |
+| FuckingFast | Tried last. Usually sits behind a Cloudflare browser check, which the app does not get around; it reports this and you pick another mirror. |
+| DataNodes and others | Not offered. They need a browser (ad-gated countdown tokens or captcha). |
 
 ## Install
-
-Build the installer once, then run it:
 
 ```powershell
 .\build_exe.bat
 ```
 
-This produces `installer\FitGirlToIDM-Setup-2.0.0.exe`. It installs per user (no admin prompt) and adds a Start Menu entry and an uninstaller. The portable app folder is also left in `dist\FitGirlToIDM\`.
+This produces `installer\FitGirlDownloader-Setup-3.0.0.exe`. It installs per user (no admin prompt) and adds a Start Menu entry and an uninstaller. The portable app folder is left in `dist\FitGirlDownloader\`.
 
-Requires **Windows 10** or **Windows 11** and [Internet Download Manager](https://www.internetdownloadmanager.com/). Extraction needs [7-Zip](https://www.7-zip.org/) or WinRAR.
+The build copies `7z.exe` and `7z.dll` from the 7-Zip installed on the build machine into the app, so the installed app needs nothing else. Building needs Python 3.10+, [7-Zip](https://www.7-zip.org/) and [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`).
 
 The installer is not code-signed, so the first run shows a SmartScreen prompt: **More info**, then **Run anyway**.
 
 ## Usage
 
-1. **Links** - paste the repack URL and press **Extract links**.
-2. Pick a mirror in **Hoster** (a recommended one is pre-selected) and check the **Save to** folder.
-3. Press **Send to IDM**. The parts are queued and the queue starts.
-4. The app jumps to **Monitor** and starts watching the folder. When all parts land it extracts them.
+1. Copy the game page link from fitgirl-repacks.site and paste it into **Link**.
+2. Check **Save to**. A folder named after the game is created inside it.
+3. Press **Download**. **Stop** pauses; **Download** again resumes, and retries only the parts that failed.
 
-Keep the app open until IDM finishes. FileKeeper parts are relayed through it.
+Options: mirror, connections per file (default 8), files at once (default 2), extract when finished, delete archives after extracting. **Extract now** unpacks a folder you downloaded earlier.
 
-Shortcuts: `Ctrl+1` Links, `Ctrl+2` Monitor. Right-click a row to copy its URL or filename.
-
-<p align="center">
-  <img src="docs/screenshot-monitor.png" alt="Monitor page - progress, speed and ETA while IDM downloads" width="760"/>
-</p>
-
-### Command line
-
-```powershell
-python fitgirl_idm.py                      # interactive CLI
-python extractor.py --watch                # wait for the parts, then extract
-python extractor.py --extract-and-delete   # extract existing parts and remove the RARs
-```
-
-## Build from source
-
-Requirements: Python 3.10+.
+## Run from source
 
 ```powershell
 pip install -r requirements.txt
 python gui.py
-```
-
-Build the app and installer (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install JRSoftware.InnoSetup`):
-
-```powershell
-.\build_exe.bat
+python -m unittest discover tests
 ```
 
 ## How it works
 
-- `fitgirl_parser.py` scrapes the page and resolves direct links (FileKeeper resolution runs in parallel, with retries).
-- `idm_exporter.py` queues links through IDM's command line (`/n /d <url> /a`, then `/s`) and writes the `.ef2` / `.txt` / `.bat` exports.
-- `idm_proxy.py` is the loopback relay. IDM asks `127.0.0.1` for a part, the relay fetches it with Chrome headers and the right referer, and Range requests pass through untouched.
-- `extractor.py` finds 7-Zip or WinRAR, normalizes IDM's `_2` duplicate names and extracts the multi-part archive.
-- `gui.py` is the Tkinter interface. The monitor does one directory scan every two seconds and takes the part list from the `.ef2` written next to the downloads.
-
-## Notes
-
-- The relay listens on loopback only, on a random port, with an unguessable path per part.
-- Closing the app while IDM is still pulling relayed parts makes those downloads fail, so it asks first.
-- Permanently deleting the `.rar` parts after extraction is on by default. Untick it under **When done** to keep them.
-- The speed readout includes anything else IDM is downloading at the same time.
+- `fitgirl_parser.py` reads the page, groups links by mirror and turns a hoster page into the real file URL. For FileKeeper it replays the page's own download form and takes the redirect to the file server.
+- `downloader.py` is the engine: range requests into a preallocated `.part` file, work stealing between connections, saved state for resume, retries and link refresh.
+- `extractor.py` groups the archives into sets and runs 7-Zip on each, reporting progress.
+- `gui.py` is the Tkinter window.
 
 ## License
 
-Personal project. Use and share freely. No warranty.
+Personal project. Use and share freely. No warranty. 7-Zip is bundled under its own license (`7zip\License.txt`).
