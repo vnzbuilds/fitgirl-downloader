@@ -38,6 +38,12 @@ impl Phase {
     }
 }
 
+struct Alert {
+    kind: String, // "download" or "extract"
+    message: String,
+    files: Vec<String>,
+}
+
 struct LogLine {
     t: String,
     m: String,
@@ -65,6 +71,8 @@ struct Data {
     started: Instant,
     extract: (f64, String),
     extract_thread: Option<std::thread::JoinHandle<()>>,
+    alert: Option<Alert>,
+    missing: std::collections::HashSet<String>, // finished parts that disappeared (antivirus)
 }
 
 pub struct Inner {
@@ -91,7 +99,7 @@ fn default_download_dir() -> String {
 }
 
 fn load_settings() -> Value {
-    let mut s = json!({"dest": null, "mirror": AUTO, "connections": 8, "files": 2, "extract": true,
+    let mut s = json!({"dest": null, "mirror": AUTO, "connections": 16, "files": 2, "extract": true,
                        "delete_archives": true, "panel_height": 0});
     if let Ok(bytes) = std::fs::read(settings_dir().join("settings.json")) {
         if let Ok(Value::Object(saved)) = serde_json::from_slice::<Value>(&bytes) {
@@ -99,6 +107,10 @@ fn load_settings() -> Value {
                 s[k] = v;
             }
         }
+    }
+    if s["settings_version"].as_i64().unwrap_or(0) < 2 {
+        s["connections"] = json!(16); // new default: use the host's full range of parallel connections
+        s["settings_version"] = json!(2);
     }
     if s["dest"].as_str().unwrap_or("").is_empty() {
         s["dest"] = json!(default_download_dir());
@@ -133,6 +145,8 @@ impl Shared {
                 started: Instant::now(),
                 extract: (0.0, String::new()),
                 extract_thread: None,
+                alert: None,
+                missing: Default::default(),
             }),
             extractor: Extractor::new(tool),
             has_7z,
@@ -218,6 +232,8 @@ impl Shared {
         let resolver: Resolver = Arc::new(|item| Box::pin(async move { parser::resolve(&item).await }));
         let engine = Engine::new(items.clone(), Config::new(folder.clone(), conns, files), resolver, self.log_fn());
         d.engine = Some(engine.clone());
+        d.missing.clear();
+        d.alert = None;
         d.jobs_ver += 1;
         d.speed = 0.0;
         d.eta = 0.0;
@@ -237,11 +253,16 @@ impl Shared {
     }
 
     async fn ticker(&self, engine: Arc<Engine>) {
+        let mut ticks = 0u32;
         loop {
             tokio::time::sleep(TICK).await;
             let mut d = self.0.data.lock().unwrap();
             if d.phase != Phase::Downloading || !d.engine.as_ref().map(|e| Arc::ptr_eq(e, &engine)).unwrap_or(false) {
                 return;
+            }
+            ticks += 1;
+            if ticks % 6 == 0 {
+                self.check_parts(&mut d, &engine);
             }
             let snap = engine.snapshot();
             let now = Instant::now();
@@ -251,8 +272,7 @@ impl Shared {
             d.speed = if d.speed == 0.0 { inst } else { 0.8 * d.speed + 0.2 * inst };
             d.last_bytes = Some(snap.done_bytes);
             d.last_tick = now;
-            // no time-left until every size is known: an estimated total would mislead
-            d.eta = if snap.exact && snap.total_bytes > 0 && d.speed > 50.0 * 1024.0 {
+            d.eta = if snap.total_bytes > 0 && d.speed > 50.0 * 1024.0 {
                 snap.total_bytes.saturating_sub(snap.done_bytes) as f64 / d.speed
             } else {
                 0.0
@@ -261,6 +281,28 @@ impl Shared {
                 self.engine_done(&mut d, &engine);
                 return;
             }
+        }
+    }
+
+    /// Finished parts that are gone or the wrong size on disk. Real-time protection removes flagged files.
+    fn check_parts(&self, d: &mut Data, engine: &Arc<Engine>) {
+        let Some(folder) = d.folder.clone() else { return };
+        let mut changed = false;
+        for j in &engine.jobs {
+            if j.status() != Status::Done {
+                continue;
+            }
+            let ok = std::fs::metadata(folder.join(j.name())).map(|m| m.is_file() && (j.size() == 0 || m.len() == j.size())).unwrap_or(false);
+            if !ok && d.missing.insert(j.name()) {
+                changed = true;
+            }
+        }
+        if changed {
+            let mut files: Vec<String> = d.missing.iter().cloned().collect();
+            files.sort();
+            let msg = format!("Windows Defender or another antivirus removed {} downloaded file(s).", files.len());
+            d.log.push(LogLine { t: chrono::Local::now().format("%H:%M:%S").to_string(), m: msg.clone(), l: "warn".into() });
+            d.alert = Some(Alert { kind: "download".into(), message: msg, files });
         }
     }
 
@@ -288,6 +330,13 @@ impl Shared {
             add(d, format!("{} part(s) failed: {first}", failed.len()), "err");
             return;
         }
+        self.check_parts(d, engine);
+        if !d.missing.is_empty() {
+            d.phase = Phase::Idle;
+            let n = d.missing.len();
+            Self::set_status(d, &format!("{n} downloaded file(s) were removed by your antivirus. Restore them, or press Resume to download them again."), "amber");
+            return;
+        }
         let secs = d.started.elapsed().as_secs();
         add(d, format!("All {} parts downloaded in {}m {:02}s.", engine.jobs.len(), secs / 60, secs % 60), "ok");
         let folder = d.folder.clone().unwrap_or_default();
@@ -302,6 +351,7 @@ impl Shared {
 
     fn start_extraction(&self, d: &mut Data, folder: PathBuf) {
         d.phase = Phase::Extracting;
+        d.alert = None;
         d.extract = (0.0, String::new());
         Self::set_status(d, "Extracting...", "amber");
         let delete_after = d.settings["delete_archives"].as_bool().unwrap_or(true);
@@ -316,11 +366,20 @@ impl Shared {
             }
             d.phase = Phase::Idle;
             match result {
-                Ok(msg) => {
+                Ok(outcome) if !outcome.missing.is_empty() => {
+                    d.extract = (100.0, String::new());
+                    let n = outcome.missing.len();
+                    let example = outcome.missing.first().cloned().unwrap_or_default();
+                    let msg = format!("Windows Defender or another antivirus removed {n} extracted file(s), for example {example}. The archives were kept so you can extract again.");
+                    Self::set_status(&mut d, &format!("{n} extracted file(s) were removed by your antivirus. The archives were kept."), "amber");
+                    d.log.push(LogLine { t: chrono::Local::now().format("%H:%M:%S").to_string(), m: msg.clone(), l: "warn".into() });
+                    d.alert = Some(Alert { kind: "extract".into(), message: msg, files: outcome.missing });
+                }
+                Ok(outcome) => {
                     d.extract = (100.0, String::new());
                     let kind = if folder.join("setup.exe").exists() { "Ready. Run setup.exe in the folder to install." } else { "Extraction finished." };
                     Self::set_status(&mut d, kind, "green");
-                    d.log.push(LogLine { t: chrono::Local::now().format("%H:%M:%S").to_string(), m: format!("{msg} {}", folder.display()), l: "ok".into() });
+                    d.log.push(LogLine { t: chrono::Local::now().format("%H:%M:%S").to_string(), m: format!("Extracted {} archive set(s). {}", outcome.sets, folder.display()), l: "ok".into() });
                 }
                 Err(msg) => {
                     Self::set_status(&mut d, &msg, "red");
@@ -391,7 +450,7 @@ pub fn open_folder(shared: State<'_, Shared>) {
 #[tauri::command]
 pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>, ver: i64) -> Value {
     let d = shared.0.data.lock().unwrap();
-    let mut counts = json!({"all": 0, "downloading": 0, "queued": 0, "completed": 0, "failed": 0});
+    let mut counts = json!({"all": 0, "downloading": 0, "queued": 0, "completed": 0, "failed": 0, "warning": 0});
     let mut jobs = Vec::new();
     let mut names = Value::Null;
     let mut conn = Value::Null;
@@ -420,7 +479,9 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
         overall["parts_total"] = json!(snap.files_total);
         overall["conns"] = json!(snap.connections);
         for j in &e.jobs {
+            let removed = d.missing.contains(&j.name());
             let kind = match j.status() {
+                _ if removed => "warning",
                 Status::Done => "completed",
                 Status::Failed => "failed",
                 Status::Downloading | Status::Resolving => "downloading",
@@ -429,6 +490,7 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
             counts["all"] = json!(counts["all"].as_u64().unwrap() + 1);
             counts[kind] = json!(counts[kind].as_u64().unwrap() + 1);
             let status = match j.status() {
+                _ if removed => "Removed after download".to_string(),
                 Status::Failed => {
                     let err = j.error();
                     if err.is_empty() { "Failed".to_string() } else { format!("Failed: {err}") }
@@ -457,6 +519,7 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
         "log": log, "log_total": d.log.len(), "mirrors": d.mirrors,
         "can_delete": d.owned.as_ref().map(|(_, f)| f.is_dir()).unwrap_or(false),
         "extract_text": d.extract.1,
+        "alert": d.alert.as_ref().map(|a| json!({"kind": a.kind, "message": a.message, "files": a.files})),
     })
 }
 
@@ -586,6 +649,8 @@ pub fn new_download(shared: State<'_, Shared>) -> bool {
     d.parsed_text = None;
     d.owned = None;
     d.folder = None;
+    d.alert = None;
+    d.missing.clear();
     d.title.clear();
     d.mirror_used = "--".into();
     d.speed = 0.0;
@@ -593,6 +658,18 @@ pub fn new_download(shared: State<'_, Shared>) -> bool {
     d.extract = (0.0, String::new());
     Shared::set_status(&mut d, "Ready.", "muted");
     true
+}
+
+/// Opens Windows Security at Virus and threat protection, where Protection history can restore a file.
+#[tauri::command]
+pub fn open_security() {
+    let _ = std::process::Command::new("cmd").args(["/c", "start", "", "windowsdefender://threat/"]).spawn();
+}
+
+#[tauri::command]
+pub fn clear_alert(shared: State<'_, Shared>) {
+    let mut d = shared.0.data.lock().unwrap();
+    d.alert = None;
 }
 
 #[tauri::command]
@@ -679,6 +756,8 @@ pub fn delete_files(shared: State<'_, Shared>) -> bool {
         d.eta = 0.0;
         d.extract = (0.0, String::new());
         d.title.clear();
+        d.alert = None;
+        d.missing.clear();
         d.mirror_used = "--".into();
         d.phase = Phase::Idle;
         let now = chrono::Local::now().format("%H:%M:%S").to_string();

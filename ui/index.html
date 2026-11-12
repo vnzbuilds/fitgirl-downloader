@@ -48,6 +48,14 @@
     </aside>
 
     <section class="content" id="content">
+      <div class="alert hidden" id="alert" role="alert">
+        <div class="alert-text"><b id="alert-title"></b><span id="alert-detail"></span></div>
+        <div class="alert-actions">
+          <button class="btn small" id="alert-security" type="button">Open protection history</button>
+          <button class="btn small primary" id="alert-fix" type="button">Resume</button>
+          <button class="btn small" id="alert-dismiss" type="button">Dismiss</button>
+        </div>
+      </div>
       <div class="list" id="list">
         <div class="list-head"><span>Name</span><span class="r">Size</span><span>Progress</span><span>Status</span></div>
         <div id="rows"></div>

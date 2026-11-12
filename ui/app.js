@@ -1,6 +1,6 @@
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
-const FILTERS = [["all", "All parts"], ["downloading", "Downloading"], ["queued", "Queued"], ["completed", "Completed"], ["failed", "Failed"]];
+const FILTERS = [["all", "All parts"], ["downloading", "Downloading"], ["queued", "Queued"], ["completed", "Completed"], ["failed", "Failed"], ["warning", "Warnings"]];
 
 const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB`
   : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
@@ -17,7 +17,7 @@ const ui = {
 /* ------------------------------------------------------------- filters */
 function buildFilters() {
   $("#filters").innerHTML = FILTERS.map(([k, t]) =>
-    `<button class="filter${k === ui.filter ? " on" : ""}" data-f="${k}" type="button"><span>${t}</span><em data-c="${k}">0</em></button>`).join("");
+    `<button class="filter${k === ui.filter ? " on" : ""}${k === "warning" ? " warn" : ""}" data-f="${k}" type="button"><span>${t}</span><em data-c="${k}">0</em></button>`).join("");
   $("#filters").onclick = (e) => {
     const b = e.target.closest(".filter"); if (!b) return;
     ui.filter = b.dataset.f;
@@ -101,6 +101,18 @@ function renderConnections(s) {
   }).join("");
 }
 
+function renderAlert(a) {
+  const box = $("#alert");
+  box.classList.toggle("hidden", !a);
+  if (!a) return;
+  const shown = a.files.slice(0, 3).map(esc).join(", ") + (a.files.length > 3 ? ` and ${a.files.length - 3} more` : "");
+  const redo = a.kind === "extract" ? "extract again" : "resume to download them again";
+  $("#alert-title").textContent = a.message;
+  $("#alert-detail").textContent = `${shown}. Restore them from Protection history, or add the game folder to your antivirus exclusions, then ${redo}.`;
+  $("#alert-fix").textContent = a.kind === "extract" ? "Extract again" : "Resume";
+  ui.alertKind = a.kind;
+}
+
 function appendLog(entries) {
   if (!entries.length) return;
   const box = $("#log"), pane = $("#pane-activity");
@@ -132,17 +144,15 @@ function render(s) {
   $("#delete-label").textContent = busy ? "Cancel and delete" : "Delete files";
 
   const speed = o.speed > 1024 ? `${fmtBytes(o.speed)}/s` : "--";
-  $("#overall-fill").style.width = !o.exact && o.parts_total > 0 && s.state === "downloading" ? "0%" : `${o.pct}%`;
-  $("#ov-pct").textContent = !o.exact && o.parts_total > 0 && s.state === "downloading" ? "--" : `${Math.floor(o.pct)}%`;
+  $("#overall-fill").style.width = `${o.pct}%`;
+  $("#ov-pct").textContent = `${Math.floor(o.pct)}%`;
   $("#ov-title").textContent = s.title || "No download yet";
   $("#st-down").textContent = fmtBytes(o.done);
-  const measuring = !o.exact && o.parts_total > 0 && s.state === "downloading";
-  $("#ov-sizes").textContent = measuring ? `${fmtBytes(o.done)} downloaded, measuring sizes ${o.sizes_known} of ${o.parts_total}`
-    : o.total ? `${fmtBytes(o.done)} of ${fmtBytes(o.total)}` : "Nothing to download";
+  const measuring = !o.exact && o.parts_total > 0;
+  $("#ov-sizes").textContent = o.total ? `${fmtBytes(o.done)} of ${measuring ? "~" : ""}${fmtBytes(o.total)}${measuring ? ` (measuring sizes ${o.sizes_known}/${o.parts_total})` : ""}` : "Nothing to download";
   const bar = $("#ov-bar");
-  bar.classList.toggle("measuring", measuring);
-  if (measuring) bar.removeAttribute("aria-valuenow"); else bar.setAttribute("aria-valuenow", Math.floor(o.pct));
-  $("#ov-bar-fill").style.width = measuring ? "0%" : `${o.pct}%`;
+  bar.setAttribute("aria-valuenow", Math.floor(o.pct));
+  $("#ov-bar-fill").style.width = `${o.pct}%`;
   bar.classList.toggle("extracting", s.state === "extracting");
   bar.classList.toggle("done", s.state === "idle" && o.pct >= 99.95 && o.parts_total > 0);
   $("#st-speed").textContent = speed;
@@ -157,6 +167,7 @@ function render(s) {
   msg.textContent = s.state === "extracting" && s.extract_text ? `Extracting ${s.extract_text}` : text;
   msg.className = `msg ${kind}`;
 
+  renderAlert(s.alert);
   renderConnections(s);
   appendLog(s.log); ui.logSince = s.log_total;
 }
@@ -248,6 +259,8 @@ async function init() {
     open_folder: () => call("open_folder"),
     extract_now: () => call("extract_now"),
     new_download: () => call("new_download"),
+    open_security: () => call("open_security"),
+    clear_alert: () => call("clear_alert"),
     delete_info: () => call("delete_info"),
     delete_files: () => call("delete_files"),
     save_settings: (data) => call("save_settings", { data }),
@@ -276,6 +289,13 @@ async function init() {
   link.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
   $("#btn-paste").addEventListener("click", async () => { const t = await ui.api.paste(); if (t) { link.value = t; link.focus(); fit(); } });
   $("#btn-open").addEventListener("click", () => ui.api.open_folder());
+  $("#alert-security").addEventListener("click", () => ui.api.open_security());
+  $("#alert-dismiss").addEventListener("click", async () => { await ui.api.clear_alert(); tick(true); });
+  $("#alert-fix").addEventListener("click", async () => {
+    await ui.api.clear_alert();
+    if (ui.alertKind === "extract") ui.api.extract_now(); else ui.api.start("");
+    setTimeout(() => tick(true), 60);
+  });
   $("#btn-new").addEventListener("click", async () => {
     await ui.api.new_download(); link.value = ""; fit(); link.focus(); tick(true);
   });

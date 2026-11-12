@@ -304,3 +304,23 @@ async fn every_size_is_known_before_the_first_part_finishes() {
     engine.stop();
     finish(&engine).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parts_start_in_order_when_fewer_slots_than_parts() {
+    let srv = Server::start().await;
+    srv.sw.slow.store(true, Ordering::SeqCst);
+    let dir = temp_dir("order");
+    let items: Vec<Item> = (1..=4).map(|i| item(&srv, &format!("game.part{i}.rar"), "a")).collect();
+    let engine = Engine::new(items, cfg(&dir, 1, 1), plain_resolver(srv.port), quiet());
+    engine.start();
+    let t = Instant::now();
+    while engine.jobs[0].done() == 0 {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let statuses: Vec<Status> = engine.jobs.iter().map(|j| j.status()).collect();
+    assert_eq!(statuses[0], Status::Downloading, "{statuses:?}");
+    assert!(statuses[1..].iter().all(|s| *s == Status::Queued), "{statuses:?}");
+    engine.stop();
+    finish(&engine).await;
+}

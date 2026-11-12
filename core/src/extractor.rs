@@ -21,6 +21,14 @@ pub struct ArchiveSet {
     pub parts: Vec<PathBuf>,
 }
 
+/// What an extraction produced. `missing` lists files 7-Zip reported but that are gone or the wrong size
+/// afterwards, which almost always means an antivirus removed them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub sets: usize,
+    pub missing: Vec<String>,
+}
+
 pub struct Extractor {
     pub tool: Option<PathBuf>,
     child: Arc<Mutex<Option<Child>>>,
@@ -72,6 +80,50 @@ fn hide_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn hide_window(_: &mut Command) {}
 
+/// Files an archive set will produce, as (relative path, size), read with `7z l -slt` without extracting.
+pub fn list_entries(tool: &Path, starter: &Path) -> Vec<(String, u64)> {
+    let mut cmd = Command::new(tool);
+    cmd.args(["l", "-slt", "-sccUTF-8"]).arg(starter).stdin(Stdio::null()).stderr(Stdio::null());
+    hide_window(&mut cmd);
+    let Ok(out) = cmd.output() else { return Vec::new() };
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let Some(body) = text.split("----------").nth(1) else { return Vec::new() };
+    let mut entries = Vec::new();
+    let (mut path, mut size, mut is_dir) = (None::<String>, 0u64, false);
+    let flush = |path: &mut Option<String>, size: &mut u64, is_dir: &mut bool, entries: &mut Vec<(String, u64)>| {
+        if let (Some(p), false) = (path.take(), *is_dir) {
+            entries.push((p, *size));
+        }
+        *size = 0;
+        *is_dir = false;
+    };
+    for line in body.lines() {
+        let line = line.trim_end();
+        if line.is_empty() {
+            flush(&mut path, &mut size, &mut is_dir, &mut entries);
+        } else if let Some((k, v)) = line.split_once(" = ") {
+            match k.trim() {
+                "Path" => path = Some(v.to_string()),
+                "Size" => size = v.trim().parse().unwrap_or(0),
+                "Folder" => is_dir = v.trim() == "+",
+                "Attributes" if v.trim_start().starts_with('D') => is_dir = true,
+                _ => {}
+            }
+        }
+    }
+    flush(&mut path, &mut size, &mut is_dir, &mut entries);
+    entries
+}
+
+/// Expected files that are missing or the wrong size under `folder`.
+pub fn verify(folder: &Path, expected: &[(String, u64)]) -> Vec<String> {
+    expected
+        .iter()
+        .filter(|(p, size)| std::fs::metadata(folder.join(p)).map(|m| !m.is_file() || m.len() != *size).unwrap_or(true))
+        .map(|(p, _)| p.clone())
+        .collect()
+}
+
 impl Extractor {
     pub fn new(tool: Option<PathBuf>) -> Self {
         Extractor { tool, child: Arc::new(Mutex::new(None)), cancelled: Arc::new(Mutex::new(false)) }
@@ -92,7 +144,7 @@ impl Extractor {
         delete_after: bool,
         on_progress: &dyn Fn(f64, &str),
         log: &dyn Fn(&str, &str),
-    ) -> Result<String, String> {
+    ) -> Result<Outcome, String> {
         let Some(tool) = &self.tool else {
             return Err("7-Zip was not found. Install 7-Zip (7-zip.org) or use the installer build, which includes it.".into());
         };
@@ -101,6 +153,8 @@ impl Extractor {
             return Err("No archives to extract in this folder.".into());
         }
         *self.cancelled.lock().unwrap() = false;
+        // Know what should appear, so a file an antivirus removes afterwards cannot go unnoticed.
+        let expected: Vec<(String, u64)> = sets.iter().flat_map(|s| list_entries(tool, &s.starter)).collect();
 
         for (i, set) in sets.iter().enumerate() {
             let name = set.starter.file_name().and_then(|n| n.to_str()).unwrap_or("archive").to_string();
@@ -156,6 +210,17 @@ impl Extractor {
             }
         }
 
+        // Real-time protection often removes a file a moment after it is written, so look twice.
+        let mut missing = verify(folder, &expected);
+        if !expected.is_empty() {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            missing = verify(folder, &expected);
+        }
+        if !missing.is_empty() {
+            log(&format!("{} extracted file(s) are missing, so the archives were kept.", missing.len()), "warn");
+            return Ok(Outcome { sets: sets.len(), missing });
+        }
+
         if delete_after {
             let mut freed = 0u64;
             for set in &sets {
@@ -169,7 +234,7 @@ impl Extractor {
             }
             log(&format!("Deleted the archives, freed {:.2} GB.", freed as f64 / 1073741824.0), "info");
         }
-        Ok(format!("Extracted {} archive set(s).", sets.len()))
+        Ok(Outcome { sets: sets.len(), missing: Vec::new() })
     }
 }
 
@@ -192,6 +257,21 @@ mod tests {
         assert_eq!(sets.len(), 3);
         let game = sets.iter().find(|s| s.starter.ends_with("Game.part01.rar")).unwrap();
         assert_eq!(game.parts.len(), 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn verify_reports_missing_and_wrong_size_files() {
+        let dir = std::env::temp_dir().join(format!("fgd_verify_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.txt"), b"abc").unwrap();
+        std::fs::write(dir.join("sub").join("c.bin"), b"12").unwrap();
+        let expected = vec![
+            ("a.txt".to_string(), 3),
+            ("b.exe".to_string(), 5),
+            (r"sub\c.bin".to_string(), 99),
+        ];
+        assert_eq!(verify(&dir, &expected), vec!["b.exe".to_string(), r"sub\c.bin".to_string()]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

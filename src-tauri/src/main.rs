@@ -36,6 +36,8 @@ fn main() {
             app::stop,
             app::extract_now,
             app::new_download,
+            app::open_security,
+            app::clear_alert,
             app::delete_info,
             app::delete_files,
         ])

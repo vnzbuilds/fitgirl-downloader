@@ -422,10 +422,14 @@ impl Engine {
             let gate = Arc::new(Semaphore::new(self.cfg.parallel_files));
             let mut set = JoinSet::new();
             for job in pending.iter().cloned() {
+                // Take the slot here, not inside the task, so parts start strictly in order.
+                let Ok(permit) = gate.clone().acquire_owned().await else { break };
+                if self.is_stopped() {
+                    break;
+                }
                 let me = self.clone();
-                let gate = gate.clone();
                 set.spawn(async move {
-                    let _permit = gate.acquire_owned().await.ok();
+                    let _permit = permit;
                     me.download_file(job).await;
                 });
             }
