@@ -12,6 +12,7 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const ui = {
   api: null, settings: {}, auto: "Auto", ver: -1, logSince: 0, sel: null, filter: "all", tab: "overview",
   pinned: false, followed: null, rows: [], last: null, connKey: "", filtersBuilt: false,
+  files: { ver: 0, rows: [], view: [] },
 };
 
 /* ------------------------------------------------------------- filters */
@@ -109,11 +110,39 @@ function renderAlert(a) {
   box.classList.toggle("hidden", !a);
   if (!a) return;
   const shown = a.files.slice(0, 3).map(esc).join(", ") + (a.files.length > 3 ? ` and ${a.files.length - 3} more` : "");
-  const redo = a.kind === "extract" ? "extract again" : "resume to download them again";
+  const archivesGone = a.kind === "extract" && a.can_fix === false;
+  const redo = archivesGone ? "press Recheck" : a.kind === "extract" ? "extract again" : "resume to download them again";
   $("#alert-title").textContent = a.message;
   $("#alert-detail").textContent = `${shown}. Restore them from Protection history, or add the game folder to your antivirus exclusions, then ${redo}.`;
-  $("#alert-fix").textContent = a.kind === "extract" ? "Extract again" : "Resume";
-  ui.alertKind = a.kind;
+  $("#alert-fix").textContent = archivesGone ? "Recheck" : a.kind === "extract" ? "Extract again" : "Resume";
+  ui.alertKind = archivesGone ? "recheck" : a.kind;
+}
+
+/* ----------------------------------------------------- extracted files */
+const ROW_H = 24;
+async function loadFiles() {
+  ui.files.rows = await ui.api.get_files();
+  renderFiles();
+}
+function renderFiles() {
+  const f = ui.files, q = $("#files-search").value.trim().toLowerCase(), only = $("#files-only").checked;
+  f.view = f.rows.filter((r) => (!only || !r[2]) && (!q || r[0].toLowerCase().includes(q)));
+  $("#vspacer").style.height = `${f.view.length * ROW_H}px`;
+  const total = f.rows.length, missing = f.rows.filter((r) => !r[2]).length, size = f.rows.reduce((a, r) => a + r[1], 0);
+  const sum = $("#files-summary");
+  sum.className = `files-summary ${total ? (missing ? "bad" : "ok") : ""}`;
+  sum.innerHTML = !total ? "Nothing extracted yet."
+    : missing ? `<b>${missing} of ${total} files were removed after extraction</b> (${fmtBytes(size)} extracted). They are listed first.`
+    : `<b>All ${total} files are present</b> (${fmtBytes(size)} extracted).`;
+  $("#files-only-wrap").classList.toggle("hidden", !missing);
+  $("#vlist").scrollTop = Math.min($("#vlist").scrollTop, Math.max(0, f.view.length * ROW_H - $("#vlist").clientHeight));
+  paintFiles();
+}
+function paintFiles() {
+  const box = $("#vlist"), view = ui.files.view;
+  const first = Math.max(0, Math.floor(box.scrollTop / ROW_H) - 8), count = Math.ceil(box.clientHeight / ROW_H) + 16;
+  $("#vspacer").innerHTML = view.slice(first, first + count).map(([p, size, ok], i) =>
+    `<div class="frow${ok ? "" : " miss"}" style="top:${(first + i) * ROW_H}px"><span class="fname" title="${esc(p)}">${esc(p)}</span><span class="fsize">${fmtBytes(size)}</span><span class="fstat">${ok ? "Present" : "Removed after extraction"}</span></div>`).join("");
 }
 
 function appendLog(entries) {
@@ -172,6 +201,12 @@ function render(s) {
   msg.className = `msg ${kind}`;
 
   renderAlert(s.alert);
+  if (s.files && s.files.ver !== ui.files.ver) {
+    ui.files.ver = s.files.ver;
+    loadFiles();
+    // The moment an extraction finishes, show what it produced (and which files are missing).
+    if (s.files.total > 0 && s.state === "idle" && ui.tab !== "files") showTab("files");
+  }
   renderConnections(s);
   appendLog(s.log); ui.logSince = s.log_total;
 }
@@ -264,6 +299,8 @@ async function init() {
     extract_now: () => call("extract_now"),
     new_download: () => call("new_download"),
     open_security: () => call("open_security"),
+    get_files: () => call("get_files"),
+    recheck_files: () => call("recheck_files"),
     clear_alert: () => call("clear_alert"),
     delete_info: () => call("delete_info"),
     delete_files: () => call("delete_files"),
@@ -295,8 +332,16 @@ async function init() {
   $("#btn-paste").addEventListener("click", async () => { const t = await ui.api.paste(); if (t) { link.value = t; link.focus(); fit(); } });
   $("#btn-open").addEventListener("click", () => ui.api.open_folder());
   $("#alert-security").addEventListener("click", () => ui.api.open_security());
+  $("#files-search").addEventListener("input", renderFiles);
+  $("#files-only").addEventListener("change", renderFiles);
+  $("#vlist").addEventListener("scroll", () => requestAnimationFrame(paintFiles), { passive: true });
+  window.addEventListener("resize", paintFiles);
+  const recheck = async () => { if (await ui.api.recheck_files()) tick(true); };
+  $("#files-recheck").addEventListener("click", recheck);
+  setInterval(() => { if (ui.tab === "files" && ui.last && ui.last.state === "idle" && ui.files.rows.length) recheck(); }, 10000);
   $("#alert-dismiss").addEventListener("click", async () => { await ui.api.clear_alert(); tick(true); });
   $("#alert-fix").addEventListener("click", async () => {
+    if (ui.alertKind === "recheck") { await ui.api.recheck_files(); tick(true); return; }
     await ui.api.clear_alert();
     if (ui.alertKind === "extract") ui.api.extract_now(); else ui.api.start("");
     setTimeout(() => tick(true), 60);

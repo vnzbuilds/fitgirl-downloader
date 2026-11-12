@@ -27,6 +27,8 @@ pub struct ArchiveSet {
 pub struct Outcome {
     pub sets: usize,
     pub missing: Vec<String>,
+    /// Every file the archives produce: (relative path, size).
+    pub files: Vec<(String, u64)>,
 }
 
 pub struct Extractor {
@@ -218,7 +220,7 @@ impl Extractor {
         }
         if !missing.is_empty() {
             log(&format!("{} extracted file(s) are missing, so the archives were kept.", missing.len()), "warn");
-            return Ok(Outcome { sets: sets.len(), missing });
+            return Ok(Outcome { sets: sets.len(), missing, files: expected });
         }
 
         if delete_after {
@@ -234,7 +236,7 @@ impl Extractor {
             }
             log(&format!("Deleted the archives, freed {:.2} GB.", freed as f64 / 1073741824.0), "info");
         }
-        Ok(Outcome { sets: sets.len(), missing: Vec::new() })
+        Ok(Outcome { sets: sets.len(), missing: Vec::new(), files: expected })
     }
 }
 

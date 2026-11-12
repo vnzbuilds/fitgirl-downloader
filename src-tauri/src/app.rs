@@ -76,6 +76,9 @@ struct Data {
     ext_sets: Vec<Vec<String>>, // lower-case part names of each archive set, in extraction order
     extracted: bool,
     ext_deleted: bool,
+    ext_files: Vec<(String, u64)>, // every file the archives produced
+    ext_missing: std::collections::HashSet<String>, // of those, the ones that are gone
+    files_ver: i64,
 }
 
 pub struct Inner {
@@ -153,6 +156,9 @@ impl Shared {
                 ext_sets: Vec::new(),
                 extracted: false,
                 ext_deleted: false,
+                ext_files: Vec::new(),
+                ext_missing: Default::default(),
+                files_ver: 0,
             }),
             extractor: Extractor::new(tool),
             has_7z,
@@ -269,6 +275,9 @@ impl Shared {
         d.alert = None;
         d.extracted = false;
         d.ext_sets.clear();
+        d.ext_files.clear();
+        d.ext_missing.clear();
+        d.files_ver += 1;
         d.jobs_ver += 1;
         d.speed = 0.0;
         d.eta = 0.0;
@@ -388,6 +397,9 @@ impl Shared {
         d.phase = Phase::Extracting;
         d.alert = None;
         d.extracted = false;
+        d.ext_files.clear();
+        d.ext_missing.clear();
+        d.files_ver += 1;
         d.ext_sets = extractor::archive_sets(&folder)
             .iter()
             .map(|s| s.parts.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())).collect())
@@ -410,6 +422,9 @@ impl Shared {
                     d.extract = (100.0, String::new());
                     d.extracted = false;
                     d.ext_sets.clear();
+                    d.ext_missing = outcome.missing.iter().cloned().collect();
+                    d.ext_files = outcome.files.clone();
+                    d.files_ver += 1;
                     let n = outcome.missing.len();
                     let example = outcome.missing.first().cloned().unwrap_or_default();
                     let msg = format!("Windows Defender or another antivirus removed {n} extracted file(s), for example {example}. The archives were kept so you can extract again.");
@@ -419,6 +434,9 @@ impl Shared {
                 }
                 Ok(outcome) => {
                     d.extract = (100.0, String::new());
+                    d.ext_files = outcome.files.clone();
+                    d.ext_missing.clear();
+                    d.files_ver += 1;
                     d.extracted = true;
                     d.ext_deleted = delete_after;
                     let kind = if folder.join("setup.exe").exists() { "Ready. Run setup.exe in the folder to install." } else { "Extraction finished." };
@@ -594,7 +612,9 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
         "can_delete": d.owned.as_ref().map(|(_, f)| f.is_dir()).unwrap_or(false),
         "extract_text": d.extract.1,
         "extracted": d.extracted,
-        "alert": d.alert.as_ref().map(|a| json!({"kind": a.kind, "message": a.message, "files": a.files})),
+        "alert": d.alert.as_ref().map(|a| json!({"kind": a.kind, "message": a.message, "files": a.files,
+            "can_fix": a.kind != "extract" || d.folder.as_ref().map(|f| !extractor::archive_sets(f).is_empty()).unwrap_or(false)})),
+        "files": {"ver": d.files_ver, "total": d.ext_files.len(), "size": d.ext_files.iter().map(|f| f.1).sum::<u64>(), "missing": d.ext_missing.len()},
     })
 }
 
@@ -732,12 +752,59 @@ pub fn new_download(shared: State<'_, Shared>) -> bool {
     d.missing.clear();
     d.extracted = false;
     d.ext_sets.clear();
+    d.ext_files.clear();
+    d.ext_missing.clear();
+    d.files_ver += 1;
     d.title.clear();
     d.mirror_used = "--".into();
     d.speed = 0.0;
     d.eta = 0.0;
     d.extract = (0.0, String::new());
     Shared::set_status(&mut d, "Ready.", "muted");
+    true
+}
+
+/// Every file the archives produced, missing ones first: [path, size, present].
+#[tauri::command]
+pub fn get_files(shared: State<'_, Shared>) -> Value {
+    let d = shared.0.data.lock().unwrap();
+    let mut rows: Vec<(String, u64, bool)> = d.ext_files.iter().map(|(p, s)| (p.clone(), *s, !d.ext_missing.contains(p))).collect();
+    rows.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    Value::Array(rows.into_iter().map(|(p, s, ok)| json!([p, s, ok])).collect())
+}
+
+/// Looks again at the extracted files: real-time protection often removes a flagged file some time after
+/// it was written, for example when the game is first run.
+#[tauri::command]
+pub fn recheck_files(shared: State<'_, Shared>) -> bool {
+    let (folder, files) = {
+        let d = shared.0.data.lock().unwrap();
+        match &d.folder {
+            Some(f) if !d.ext_files.is_empty() && d.phase == Phase::Idle => (f.clone(), d.ext_files.clone()),
+            _ => return false,
+        }
+    };
+    let missing: std::collections::HashSet<String> = extractor::verify(&folder, &files).into_iter().collect();
+    let mut d = shared.0.data.lock().unwrap();
+    if missing == d.ext_missing {
+        return false;
+    }
+    let newly = missing.difference(&d.ext_missing).count();
+    d.ext_missing = missing.clone();
+    d.files_ver += 1;
+    let now = chrono::Local::now().format("%H:%M:%S").to_string();
+    if missing.is_empty() {
+        if d.alert.as_ref().map(|a| a.kind == "extract").unwrap_or(false) {
+            d.alert = None;
+        }
+        d.log.push(LogLine { t: now, m: "All extracted files are back.".into(), l: "ok".into() });
+    } else if newly > 0 {
+        let mut names: Vec<String> = missing.into_iter().collect();
+        names.sort();
+        let msg = format!("Windows Defender or another antivirus removed {} extracted file(s), for example {}.", names.len(), names[0]);
+        d.log.push(LogLine { t: now, m: msg.clone(), l: "warn".into() });
+        d.alert = Some(Alert { kind: "extract".into(), message: msg, files: names });
+    }
     true
 }
 
@@ -841,6 +908,9 @@ pub fn delete_files(shared: State<'_, Shared>) -> bool {
         d.missing.clear();
         d.extracted = false;
         d.ext_sets.clear();
+        d.ext_files.clear();
+        d.ext_missing.clear();
+        d.files_ver += 1;
         d.mirror_used = "--".into();
         d.phase = Phase::Idle;
         let now = chrono::Local::now().format("%H:%M:%S").to_string();

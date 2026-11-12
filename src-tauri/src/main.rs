@@ -50,6 +50,8 @@ fn main() {
             app::extract_now,
             app::new_download,
             app::open_security,
+            app::get_files,
+            app::recheck_files,
             app::clear_alert,
             app::delete_info,
             app::delete_files,

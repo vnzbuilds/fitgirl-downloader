@@ -29,7 +29,11 @@ fn extracts_every_set_reports_progress_and_deletes_archives() {
     let seen = std::sync::Mutex::new(Vec::<f64>::new());
     let progress = |p: f64, _t: &str| seen.lock().unwrap().push(p);
     let result = ex.extract(&out, true, &progress, &|_, _| {});
-    assert_eq!(result, Ok(Outcome { sets: 1, missing: vec![] }));
+    let outcome: Outcome = result.unwrap();
+    assert_eq!(outcome.sets, 1);
+    assert!(outcome.missing.is_empty());
+    assert_eq!(outcome.files.len(), 2);
+    assert!(outcome.files.contains(&("setup.exe".to_string(), 3_000_000)));
     assert!(out.join("setup.exe").is_file() && out.join("data.bin").is_file());
     assert_eq!(std::fs::metadata(out.join("setup.exe")).unwrap().len(), 3_000_000);
     assert!(!out.join("Game.zip").exists(), "archives are deleted after a clean extraction");

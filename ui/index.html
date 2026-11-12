@@ -67,6 +67,7 @@
           <button class="tab on" data-tab="overview" type="button">Overview</button>
           <button class="tab" data-tab="connections" type="button">Connections</button>
           <button class="tab" data-tab="activity" type="button">Activity</button>
+          <button class="tab" data-tab="files" type="button">Extracted files</button>
         </div>
         <div class="pane" id="pane-overview">
           <div class="big"><div class="pct" id="ov-pct">0%</div><div class="ov-bar" id="ov-bar" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="ov-bar-fill"></i></div><div class="sizes" id="ov-sizes">0 B of 0 B</div><div class="title" id="ov-title">No download yet</div></div>
@@ -88,6 +89,17 @@
           <div class="legend"><span><i class="sq start"></i>Where a connection started</span><span><i class="sq now"></i>Where it is writing now</span></div>
         </div>
         <div class="pane hidden" id="pane-activity"><div class="log" id="log"></div></div>
+        <div class="pane hidden" id="pane-files">
+          <div class="files-head">
+            <div id="files-summary" class="files-summary">Nothing extracted yet.</div>
+            <div class="files-tools">
+              <input id="files-search" type="search" placeholder="Filter files" aria-label="Filter extracted files" spellcheck="false">
+              <label class="chk hidden" id="files-only-wrap"><input type="checkbox" id="files-only"> Only missing</label>
+              <button class="btn small" id="files-recheck" type="button">Recheck</button>
+            </div>
+          </div>
+          <div class="vlist" id="vlist"><div class="vspacer" id="vspacer"></div></div>
+        </div>
       </div>
     </section>
   </div>
