@@ -414,6 +414,7 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
         overall["done"] = json!(snap.done_bytes);
         overall["total"] = json!(snap.total_bytes);
         overall["exact"] = json!(snap.exact);
+        overall["sizes_known"] = json!(snap.sizes_known);
         overall["parts_done"] = json!(snap.files_done);
         overall["parts_total"] = json!(snap.files_total);
         overall["conns"] = json!(snap.connections);

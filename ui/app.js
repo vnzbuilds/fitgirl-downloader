@@ -133,6 +133,7 @@ function render(s) {
   $("#ov-pct").textContent = `${Math.floor(o.pct)}%`;
   $("#ov-title").textContent = s.title || "No download yet";
   $("#st-down").textContent = fmtBytes(o.done) + (o.total ? ` / ${o.exact ? "" : "~"}${fmtBytes(o.total)}` : "");
+  $("#st-down-label").textContent = o.exact || !o.parts_total ? "Downloaded" : `Downloaded (measuring sizes ${o.sizes_known}/${o.parts_total})`;
   $("#st-speed").textContent = speed;
   $("#st-eta").textContent = fmtTime(o.eta);
   $("#st-parts").textContent = `${o.parts_done} / ${o.parts_total}`;

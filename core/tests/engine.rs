@@ -280,3 +280,27 @@ async fn finished_file_is_not_downloaded_again() {
     assert_eq!(e2.jobs[0].status(), Status::Done);
     assert_eq!(srv.sw.hits.load(Ordering::SeqCst), hits);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_size_is_known_before_the_first_part_finishes() {
+    let srv = Server::start().await;
+    srv.sw.slow.store(true, Ordering::SeqCst);
+    let dir = temp_dir("sizes");
+    let items: Vec<Item> = (1..=5).map(|i| item(&srv, &format!("game.part{i}.rar"), "a")).collect();
+    let engine = Engine::new(items, cfg(&dir, 1, 1), plain_resolver(srv.port), quiet());
+    engine.start();
+    let t = Instant::now();
+    loop {
+        let snap = engine.snapshot();
+        if snap.exact {
+            assert_eq!(snap.files_done, 0, "sizes should arrive before any part completes");
+            assert_eq!(snap.total_bytes, 5 * payload().len() as u64);
+            assert_eq!(snap.sizes_known, 5);
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(5), "sizes were not measured in time");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    engine.stop();
+    finish(&engine).await;
+}

@@ -32,7 +32,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 body { font: 13px/1.4 var(--font); -webkit-font-smoothing: antialiased; user-select: none; }
 button, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; }
-.hidden { display: none !important; }
+.hidden, [hidden] { display: none !important; }
 .grow { flex: 1; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .r { text-align: right; }

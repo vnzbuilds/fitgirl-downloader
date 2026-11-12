@@ -211,6 +211,8 @@ pub struct Snapshot {
     pub files_failed: usize,
     pub files_total: usize,
     pub connections: usize,
+    /// Parts whose real size is known.
+    pub sizes_known: usize,
 }
 
 pub struct Engine {
@@ -317,6 +319,39 @@ impl Engine {
             me.run().await;
             me.finished.store(true, Ordering::SeqCst);
         });
+        // Measure every part up front so the overall total is exact long before the last part starts.
+        let scan = self.clone();
+        tokio::spawn(async move { scan.measure_sizes().await });
+    }
+
+    /// Reads each part's real size from the host (a 16-byte ranged request reveals the total) with a few
+    /// requests at a time. Failures are ignored here: the download itself reports them with the reason.
+    async fn measure_sizes(self: &Arc<Self>) {
+        let gate = Arc::new(Semaphore::new(3));
+        let mut set = JoinSet::new();
+        for job in self.jobs.iter().cloned() {
+            let (me, gate) = (self.clone(), gate.clone());
+            set.spawn(async move {
+                let Ok(_permit) = gate.acquire_owned().await else { return };
+                if me.is_stopped() || me.is_finished() || job.size() > 0 {
+                    return;
+                }
+                let path = me.job_path(&job);
+                if path.is_file() && !part_path(&path).exists() {
+                    // finished in an earlier session: the size is on disk, no request needed
+                    if let Ok(meta) = std::fs::metadata(&path) {
+                        job.set_size(meta.len());
+                    }
+                    return;
+                }
+                if let Ok((size, _)) = me.probe_n(&job, 2).await {
+                    if size > 0 && job.size() == 0 {
+                        job.set_size(size);
+                    }
+                }
+            });
+        }
+        while set.join_next().await.is_some() {}
     }
 
     /// Stop quickly; partial files keep their resume state.
@@ -350,6 +385,7 @@ impl Engine {
             files_failed: statuses.iter().filter(|s| **s == Status::Failed).count(),
             files_total: self.jobs.len(),
             connections: self.jobs.iter().map(|j| j.conns()).sum(),
+            sizes_known: known.len(),
         }
     }
 
@@ -489,8 +525,12 @@ impl Engine {
 
     /// Ask for the first bytes. Returns (size or 0, supports ranges).
     async fn probe(&self, job: &Arc<Job>) -> Result<(u64, bool), Fail> {
+        self.probe_n(job, 5).await
+    }
+
+    async fn probe_n(&self, job: &Arc<Job>, attempts: u32) -> Result<(u64, bool), Fail> {
         let mut last = "no answer from the host".to_string();
-        for attempt in 0..5u32 {
+        for attempt in 0..attempts {
             if attempt > 0 && self.sleep_stop(Duration::from_secs(2u64.pow(attempt).min(20))).await {
                 return Err(Fail::Stopped);
             }
