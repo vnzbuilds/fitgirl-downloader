@@ -271,8 +271,8 @@ impl Shared {
         };
         if engine.is_stopped() {
             d.phase = Phase::Idle;
-            Self::set_status(d, "Stopped. Press Download to carry on where it left off.", "amber");
-            add(d, "Stopped. Partial files are kept and will resume.".into(), "warn");
+            Self::set_status(d, "Paused. Press Resume to carry on where it left off.", "amber");
+            add(d, "Paused. Partial files are kept and will resume.".into(), "warn");
             return;
         }
         let failed: Vec<_> = engine.jobs.iter().filter(|j| j.status() == Status::Failed).collect();
@@ -280,7 +280,7 @@ impl Shared {
             d.phase = Phase::Idle;
             Self::set_status(
                 d,
-                &format!("{} of {} parts failed. Press Download to retry just those, or pick another mirror.", failed.len(), engine.jobs.len()),
+                &format!("{} of {} parts failed. Press Resume to retry just those, or pick another mirror.", failed.len(), engine.jobs.len()),
                 "red",
             );
             let first = failed[0].error();
@@ -468,7 +468,13 @@ pub async fn start(shared: State<'_, Shared>, text: String) -> Result<(), String
             return Ok(());
         }
         if text.is_empty() {
-            Shared::set_status(&mut d, "Paste a FitGirl repack link first.", "amber");
+            if d.parsed.is_some() {
+                // Resume after a pause with the box cleared: carry on with the loaded game.
+                let me = shared.inner().clone();
+                me.start_download(&mut d);
+            } else {
+                Shared::set_status(&mut d, "Paste a FitGirl repack link first.", "amber");
+            }
             return Ok(());
         }
         if d.parsed.is_some() && d.parsed_text.as_deref() == Some(text.as_str()) {
@@ -529,7 +535,7 @@ pub fn stop(shared: State<'_, Shared>) {
     let mut d = shared.0.data.lock().unwrap();
     match d.phase {
         Phase::Downloading => {
-            Shared::set_status(&mut d, "Stopping. Progress is saved, press Download to resume.", "amber");
+            Shared::set_status(&mut d, "Pausing. Progress is saved.", "amber");
             if let Some(e) = &d.engine {
                 e.stop();
             }

@@ -120,8 +120,11 @@ function render(s) {
 
   const o = s.overall, busy = s.state === "downloading" || s.state === "extracting";
   const main = $("#btn-main");
-  main.textContent = busy ? "Stop" : s.state === "analysing" ? "Reading page" : "Download";
-  main.classList.toggle("stop", busy); main.classList.toggle("primary", !busy);
+  const paused = s.state === "idle" && s.jobs.length > 0 && s.counts.completed < s.counts.all;
+  main.textContent = s.state === "downloading" ? "Pause" : s.state === "extracting" ? "Stop"
+    : s.state === "analysing" ? "Reading page" : paused ? "Resume" : "Download";
+  main.classList.toggle("stop", s.state === "extracting");
+  main.classList.toggle("primary", !busy);
   main.disabled = s.state === "analysing" || s.state === "deleting";
   $("#btn-extract").disabled = s.state !== "idle";
   $("#btn-new").disabled = s.state !== "idle" || (!s.jobs.length && !$("#link").value.trim());
