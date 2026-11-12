@@ -1,6 +1,6 @@
 ; Inno Setup script. Build with: ISCC.exe installer.iss  (or run build_exe.bat)
 #define AppName "FitGirl Downloader"
-#define AppVersion "3.0.0"
+#define AppVersion "3.1.0"
 #define AppExe "FitGirlDownloader.exe"
 
 [Setup]

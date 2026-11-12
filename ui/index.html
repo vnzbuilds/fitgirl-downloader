@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FitGirl Downloader</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-extract" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+</svg>
+
+<div id="app">
+  <header class="topbar">
+    <div class="brand"><img src="logo.png" alt="" width="30" height="30"><span>FitGirl Downloader</span></div>
+    <div class="field" id="field"><textarea id="link" rows="1" spellcheck="false" placeholder="Paste a FitGirl repack link, or a list of hoster links" aria-label="FitGirl links, one per line"></textarea><span class="count hidden" id="link-count"></span></div>
+    <button class="btn" id="btn-paste" type="button">Paste</button>
+    <button class="btn primary" id="btn-main" type="button">Download</button>
+  </header>
+
+  <nav class="toolbar" aria-label="Actions">
+    <button class="tool" id="btn-new" type="button"><svg class="ic"><use href="#i-plus"/></svg><span>New download</span></button>
+    <button class="tool" id="btn-open" type="button"><svg class="ic"><use href="#i-folder"/></svg><span>Open folder</span></button>
+    <button class="tool" id="btn-extract" type="button"><svg class="ic"><use href="#i-extract"/></svg><span>Extract now</span></button>
+    <button class="tool danger" id="btn-delete" type="button"><svg class="ic"><use href="#i-trash"/></svg><span id="delete-label">Delete files</span></button>
+    <span class="grow"></span>
+    <button class="tool" id="btn-settings" type="button"><svg class="ic"><use href="#i-settings"/></svg><span>Settings</span></button>
+  </nav>
+  <div class="overall" aria-hidden="true"><i id="overall-fill"></i></div>
+
+  <div class="body">
+    <aside class="sidebar">
+      <div class="label">STATUS</div>
+      <div id="filters" role="tablist" aria-label="Filter parts"></div>
+      <div class="grow"></div>
+      <div class="saveto">
+        <div class="label">SAVE TO</div>
+        <div class="path" id="dest-path"></div>
+        <button class="btn small" id="btn-folder" type="button">Change folder</button>
+      </div>
+    </aside>
+
+    <section class="content" id="content">
+      <div class="list" id="list">
+        <div class="list-head"><span>Name</span><span class="r">Size</span><span>Progress</span><span>Status</span></div>
+        <div id="rows"></div>
+        <div class="empty" id="empty"><h2>No downloads yet</h2><p>Paste a FitGirl repack link above and press Download.<br>The parts will show up here.</p></div>
+      </div>
+      <div class="splitter" id="splitter" role="separator" aria-orientation="horizontal" title="Drag to resize"></div>
+      <div class="panel" id="panel">
+        <div class="tabs" role="tablist">
+          <button class="tab on" data-tab="overview" type="button">Overview</button>
+          <button class="tab" data-tab="connections" type="button">Connections</button>
+          <button class="tab" data-tab="activity" type="button">Activity</button>
+        </div>
+        <div class="pane" id="pane-overview">
+          <div class="big"><div class="pct" id="ov-pct">0%</div><div class="title" id="ov-title">No download yet</div></div>
+          <div class="stats">
+            <div><span>Downloaded</span><b id="st-down">0 B</b></div>
+            <div><span>Speed</span><b id="st-speed">--</b></div>
+            <div><span>Time left</span><b id="st-eta">--:--</b></div>
+            <div><span>Parts</span><b id="st-parts">0 / 0</b></div>
+            <div><span>Connections</span><b id="st-conns">0</b></div>
+            <div><span>Mirror</span><b id="st-mirror">--</b></div>
+          </div>
+        </div>
+        <div class="pane hidden" id="pane-connections">
+          <div class="cn-head"><span id="cn-name">Connections</span><span id="cn-size" class="mono"></span></div>
+          <div class="chopped" id="chopped"></div>
+          <div class="table-wrap">
+            <table class="conn"><thead><tr><th>#</th><th>Downloaded</th><th>Range</th><th>State</th></tr></thead><tbody id="conn-body"></tbody></table>
+          </div>
+          <div class="legend"><span><i class="sq start"></i>Where a connection started</span><span><i class="sq now"></i>Where it is writing now</span></div>
+        </div>
+        <div class="pane hidden" id="pane-activity"><div class="log" id="log"></div></div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="statusbar">
+    <span class="msg" id="status-msg">Ready.</span>
+    <span class="speed" id="sb-speed"><svg class="ic sm"><use href="#i-down"/></svg><b>--</b></span>
+    <span id="sb-parts">Parts&nbsp; 0 / 0</span>
+    <span id="sb-conns">Connections&nbsp; 0</span>
+  </footer>
+</div>
+
+<div class="overlay hidden" id="modal" role="dialog" aria-modal="true">
+  <div class="dialog" id="dialog"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

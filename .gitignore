@@ -9,3 +9,7 @@ exports/
 gui.v1.py
 gui.v2_cards.py
 installer/
+
+# Rust build output
+target/
+src-tauri/gen/
