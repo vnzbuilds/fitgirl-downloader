@@ -182,6 +182,33 @@ impl Shared {
         Arc::new(move |m: &str, l: &str| me.log(m, l))
     }
 
+    /// True while a download or extraction is running: closing the window should hide it, not stop the work.
+    pub fn is_busy(&self) -> bool {
+        matches!(self.0.data.lock().unwrap().phase, Phase::Downloading | Phase::Extracting | Phase::Deleting)
+    }
+
+    /// Short text for the tray tooltip (Windows allows about 127 characters).
+    pub fn tray_text(&self) -> String {
+        let d = self.0.data.lock().unwrap();
+        let line = match d.phase {
+            Phase::Downloading => match &d.engine {
+                Some(e) => {
+                    let s = e.snapshot();
+                    let pct = if s.total_bytes > 0 { s.done_bytes as f64 / s.total_bytes as f64 * 100.0 } else { 0.0 };
+                    let mb = d.speed / 1048576.0;
+                    format!("Downloading {}/{} parts, {:.0}%, {:.1} MB/s", s.files_done, s.files_total, pct, mb)
+                }
+                None => "Downloading".into(),
+            },
+            Phase::Extracting => format!("Extracting {:.0}%", d.extract.0),
+            Phase::Analysing => "Reading the repack page".into(),
+            Phase::Deleting => "Deleting".into(),
+            Phase::Idle if d.alert.is_some() => "Files were removed by your antivirus".into(),
+            Phase::Idle => d.status.0.clone(),
+        };
+        format!("FitGirl Downloader: {line}").chars().take(120).collect()
+    }
+
     /// Called when the window closes: stop work cleanly, partial files keep their resume state.
     pub fn shutdown(&self) {
         let engine = self.0.data.lock().unwrap().engine.clone();

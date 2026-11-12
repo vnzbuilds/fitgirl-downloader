@@ -12,6 +12,7 @@ Built with Rust, Tauri and an HTML interface: one small executable, crisp at any
 - **Real files only** - every part's first bytes are checked, so an ads page or HTML error is rejected instead of being saved as a broken `.rar`
 - **Expired links refresh themselves** - a fresh link is requested and the transfer continues
 - **Auto-extract** - unpacks all archive sets with the bundled 7-Zip, optionally deleting the archives afterwards
+- **System tray** - closing the window while a download or extraction runs hides it to the tray and keeps going; hover the icon for progress, click it to reopen, Quit from its menu to stop
 - **Several links at once** - the link box grows to show every pasted link
 - **New download, Cancel and delete** - clear the window for the next game, or stop and remove the game folder the app created
 
