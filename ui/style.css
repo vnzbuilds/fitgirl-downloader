@@ -127,9 +127,16 @@ button { cursor: pointer; border: 0; background: none; }
 .pane { flex: 1; min-height: 0; overflow: auto; }
 
 #pane-overview { display: flex; gap: 44px; padding: 18px 24px; }
-.big { width: 250px; flex: none; }
+.big { width: 280px; flex: none; }
 .pct { font-size: 38px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.big .title { margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.4; user-select: text; }
+.ov-bar { height: 20px; margin: 10px 0 8px; background: var(--track); border-radius: 3px; overflow: hidden; }
+.ov-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .45s ease, background .2s; }
+.ov-bar.extracting i { background: var(--amber); }
+.ov-bar.measuring { background: repeating-linear-gradient(45deg, var(--track) 0 8px, #2e313b 8px 16px); background-size: 22.6px 22.6px; animation: slide 1s linear infinite; }
+@keyframes slide { to { background-position: 22.6px 0; } }
+.ov-bar.done i { background: var(--done); }
+.big .sizes { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.big .title { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.4; user-select: text; }
 .stats { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 36px; padding-top: 6px; align-content: start; }
 .stats span { display: block; font-size: 12px; color: var(--muted); }
 .stats b { display: block; margin-top: 3px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }

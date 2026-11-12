@@ -251,7 +251,8 @@ impl Shared {
             d.speed = if d.speed == 0.0 { inst } else { 0.8 * d.speed + 0.2 * inst };
             d.last_bytes = Some(snap.done_bytes);
             d.last_tick = now;
-            d.eta = if snap.total_bytes > 0 && d.speed > 50.0 * 1024.0 {
+            // no time-left until every size is known: an estimated total would mislead
+            d.eta = if snap.exact && snap.total_bytes > 0 && d.speed > 50.0 * 1024.0 {
                 snap.total_bytes.saturating_sub(snap.done_bytes) as f64 / d.speed
             } else {
                 0.0

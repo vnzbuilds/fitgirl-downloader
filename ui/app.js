@@ -132,11 +132,19 @@ function render(s) {
   $("#delete-label").textContent = busy ? "Cancel and delete" : "Delete files";
 
   const speed = o.speed > 1024 ? `${fmtBytes(o.speed)}/s` : "--";
-  $("#overall-fill").style.width = `${o.pct}%`;
-  $("#ov-pct").textContent = `${Math.floor(o.pct)}%`;
+  $("#overall-fill").style.width = !o.exact && o.parts_total > 0 && s.state === "downloading" ? "0%" : `${o.pct}%`;
+  $("#ov-pct").textContent = !o.exact && o.parts_total > 0 && s.state === "downloading" ? "--" : `${Math.floor(o.pct)}%`;
   $("#ov-title").textContent = s.title || "No download yet";
-  $("#st-down").textContent = fmtBytes(o.done) + (o.total ? ` / ${o.exact ? "" : "~"}${fmtBytes(o.total)}` : "");
-  $("#st-down-label").textContent = o.exact || !o.parts_total ? "Downloaded" : `Downloaded (measuring sizes ${o.sizes_known}/${o.parts_total})`;
+  $("#st-down").textContent = fmtBytes(o.done);
+  const measuring = !o.exact && o.parts_total > 0 && s.state === "downloading";
+  $("#ov-sizes").textContent = measuring ? `${fmtBytes(o.done)} downloaded, measuring sizes ${o.sizes_known} of ${o.parts_total}`
+    : o.total ? `${fmtBytes(o.done)} of ${fmtBytes(o.total)}` : "Nothing to download";
+  const bar = $("#ov-bar");
+  bar.classList.toggle("measuring", measuring);
+  if (measuring) bar.removeAttribute("aria-valuenow"); else bar.setAttribute("aria-valuenow", Math.floor(o.pct));
+  $("#ov-bar-fill").style.width = measuring ? "0%" : `${o.pct}%`;
+  bar.classList.toggle("extracting", s.state === "extracting");
+  bar.classList.toggle("done", s.state === "idle" && o.pct >= 99.95 && o.parts_total > 0);
   $("#st-speed").textContent = speed;
   $("#st-eta").textContent = fmtTime(o.eta);
   $("#st-parts").textContent = `${o.parts_done} / ${o.parts_total}`;

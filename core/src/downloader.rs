@@ -324,10 +324,10 @@ impl Engine {
         tokio::spawn(async move { scan.measure_sizes().await });
     }
 
-    /// Reads each part's real size from the host (a 16-byte ranged request reveals the total) with a few
+    /// Reads each part's real size from the host (a 16-byte ranged request reveals the total) with ten
     /// requests at a time. Failures are ignored here: the download itself reports them with the reason.
     async fn measure_sizes(self: &Arc<Self>) {
-        let gate = Arc::new(Semaphore::new(3));
+        let gate = Arc::new(Semaphore::new(10));
         let mut set = JoinSet::new();
         for job in self.jobs.iter().cloned() {
             let (me, gate) = (self.clone(), gate.clone());
