@@ -1,6 +1,6 @@
 "use strict";
 const $ = (s, r = document) => r.querySelector(s);
-const FILTERS = [["all", "All parts"], ["downloading", "Downloading"], ["queued", "Queued"], ["completed", "Completed"], ["failed", "Failed"], ["warning", "Warnings"]];
+const FILTERS = [["all", "All parts"], ["downloading", "Downloading"], ["queued", "Queued"], ["completed", "Completed"], ["extracted", "Extracted"], ["failed", "Failed"], ["warning", "Warnings"]];
 
 const fmtBytes = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB`
   : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
@@ -26,8 +26,10 @@ function buildFilters() {
   };
 }
 
+const inFilter = (kind) => ui.filter === "all" || kind === ui.filter || (ui.filter === "extracted" && kind === "extracting");
+
 function applyFilter() {
-  ui.rows.forEach((r) => { r.el.hidden = !(ui.filter === "all" || r.kind === ui.filter); });
+  ui.rows.forEach((r) => { r.el.hidden = !inFilter(r.kind); });
 }
 
 /* ---------------------------------------------------------------- rows */
@@ -54,17 +56,18 @@ $("#list").addEventListener("wheel", () => { ui.pinned = true; }, { passive: tru
 $("#list").addEventListener("pointerdown", (e) => { if (e.offsetX > $("#list").clientWidth) ui.pinned = true; });
 
 function updateRows(s) {
-  s.jobs.forEach(([size, done, kind, status], i) => {
+  s.jobs.forEach(([size, done, kind, status, , override], i) => {
     const r = ui.rows[i]; if (!r) return;
-    const frac = size ? Math.min(1, done / size) : 0;
+    const frac = override != null ? override : size ? Math.min(1, done / size) : 0;
     const key = `${size}|${frac.toFixed(4)}|${kind}|${status}|${i === s.active}`;
     if (r.key === key) return;
     r.key = key;
-    if (r.kind !== kind) { r.el.classList.remove(r.kind); r.el.classList.add(kind); r.kind = kind; r.el.hidden = !(ui.filter === "all" || ui.filter === kind); }
+    if (r.kind !== kind) { r.el.classList.remove(r.kind); r.el.classList.add(kind); r.kind = kind; r.el.hidden = !inFilter(kind); }
     r.size.textContent = size ? fmtBytes(size) : "";
     r.fill.style.width = `${(frac * 100).toFixed(1)}%`;
     r.pct.textContent = `${Math.floor(frac * 100)}%`;
     r.status.textContent = status;
+    r.el.classList.toggle("gone", status.includes("archive deleted"));
     r.el.classList.toggle("sel", i === s.active);
   });
   if (ui.sel === null && s.active !== ui.followed && s.jobs.length) {
@@ -132,9 +135,10 @@ function render(s) {
 
   const o = s.overall, busy = s.state === "downloading" || s.state === "extracting";
   const main = $("#btn-main");
-  const paused = s.state === "idle" && s.jobs.length > 0 && s.counts.completed < s.counts.all;
+  const paused = s.state === "idle" && s.jobs.length > 0 && !s.extracted && s.counts.completed + s.counts.extracted < s.counts.all;
+  const finished = s.state === "idle" && s.extracted;
   main.textContent = s.state === "downloading" ? "Pause" : s.state === "extracting" ? "Stop"
-    : s.state === "analysing" ? "Reading page" : paused ? "Resume" : "Download";
+    : s.state === "analysing" ? "Reading page" : finished ? "New download" : paused ? "Resume" : "Download";
   main.classList.toggle("stop", s.state === "extracting");
   main.classList.toggle("primary", !busy);
   main.disabled = s.state === "analysing" || s.state === "deleting";
@@ -280,7 +284,8 @@ async function init() {
   };
   link.addEventListener("input", fit);
   link.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.shiftKey) setTimeout(fit, 0); });
-  const submit = () => {
+  const submit = async () => {
+    if (ui.last && ui.last.state === "idle" && ui.last.extracted) { await ui.api.new_download(); link.value = ""; fit(); link.focus(); tick(true); return; }
     if (ui.last && (ui.last.state === "downloading" || ui.last.state === "extracting")) ui.api.stop();
     else ui.api.start(link.value);
     setTimeout(() => tick(true), 60);

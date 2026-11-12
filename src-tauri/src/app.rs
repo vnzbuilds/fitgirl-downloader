@@ -73,6 +73,9 @@ struct Data {
     extract_thread: Option<std::thread::JoinHandle<()>>,
     alert: Option<Alert>,
     missing: std::collections::HashSet<String>, // finished parts that disappeared (antivirus)
+    ext_sets: Vec<Vec<String>>, // lower-case part names of each archive set, in extraction order
+    extracted: bool,
+    ext_deleted: bool,
 }
 
 pub struct Inner {
@@ -147,6 +150,9 @@ impl Shared {
                 extract_thread: None,
                 alert: None,
                 missing: Default::default(),
+                ext_sets: Vec::new(),
+                extracted: false,
+                ext_deleted: false,
             }),
             extractor: Extractor::new(tool),
             has_7z,
@@ -261,6 +267,8 @@ impl Shared {
         d.engine = Some(engine.clone());
         d.missing.clear();
         d.alert = None;
+        d.extracted = false;
+        d.ext_sets.clear();
         d.jobs_ver += 1;
         d.speed = 0.0;
         d.eta = 0.0;
@@ -379,6 +387,11 @@ impl Shared {
     fn start_extraction(&self, d: &mut Data, folder: PathBuf) {
         d.phase = Phase::Extracting;
         d.alert = None;
+        d.extracted = false;
+        d.ext_sets = extractor::archive_sets(&folder)
+            .iter()
+            .map(|s| s.parts.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase())).collect())
+            .collect();
         d.extract = (0.0, String::new());
         Self::set_status(d, "Extracting...", "amber");
         let delete_after = d.settings["delete_archives"].as_bool().unwrap_or(true);
@@ -395,6 +408,8 @@ impl Shared {
             match result {
                 Ok(outcome) if !outcome.missing.is_empty() => {
                     d.extract = (100.0, String::new());
+                    d.extracted = false;
+                    d.ext_sets.clear();
                     let n = outcome.missing.len();
                     let example = outcome.missing.first().cloned().unwrap_or_default();
                     let msg = format!("Windows Defender or another antivirus removed {n} extracted file(s), for example {example}. The archives were kept so you can extract again.");
@@ -404,11 +419,15 @@ impl Shared {
                 }
                 Ok(outcome) => {
                     d.extract = (100.0, String::new());
+                    d.extracted = true;
+                    d.ext_deleted = delete_after;
                     let kind = if folder.join("setup.exe").exists() { "Ready. Run setup.exe in the folder to install." } else { "Extraction finished." };
                     Self::set_status(&mut d, kind, "green");
                     d.log.push(LogLine { t: chrono::Local::now().format("%H:%M:%S").to_string(), m: format!("Extracted {} archive set(s). {}", outcome.sets, folder.display()), l: "ok".into() });
                 }
                 Err(msg) => {
+                    d.extracted = false;
+                    d.ext_sets.clear();
                     Self::set_status(&mut d, &msg, "red");
                     d.log.push(LogLine { t: chrono::Local::now().format("%H:%M:%S").to_string(), m: msg, l: "err".into() });
                 }
@@ -477,7 +496,7 @@ pub fn open_folder(shared: State<'_, Shared>) {
 #[tauri::command]
 pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>, ver: i64) -> Value {
     let d = shared.0.data.lock().unwrap();
-    let mut counts = json!({"all": 0, "downloading": 0, "queued": 0, "completed": 0, "failed": 0, "warning": 0});
+    let mut counts = json!({"all": 0, "downloading": 0, "queued": 0, "completed": 0, "extracted": 0, "failed": 0, "warning": 0});
     let mut jobs = Vec::new();
     let mut names = Value::Null;
     let mut conn = Value::Null;
@@ -514,8 +533,6 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
                 Status::Downloading | Status::Resolving => "downloading",
                 _ => "queued",
             };
-            counts["all"] = json!(counts["all"].as_u64().unwrap() + 1);
-            counts[kind] = json!(counts[kind].as_u64().unwrap() + 1);
             let status = match j.status() {
                 _ if removed => "Removed after download".to_string(),
                 Status::Failed => {
@@ -528,7 +545,37 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
                 Status::Done => "Completed".into(),
                 other => other.label().into(),
             };
-            jobs.push(json!([j.size(), j.done(), kind, status, j.conns()]));
+            // Extraction progress: rows of the archive set being unpacked, and sets already unpacked.
+            let mut kind = kind.to_string();
+            let mut status = status;
+            let mut frac = Value::Null;
+            if !removed {
+                if let Some(si) = d.ext_sets.iter().position(|s| s.contains(&j.name().to_lowercase())) {
+                    if d.phase == Phase::Extracting {
+                        let n = d.ext_sets.len() as f64;
+                        let pos = d.extract.0 / 100.0 * n;
+                        let cur = (pos.floor() as usize).min(d.ext_sets.len() - 1);
+                        if si < cur {
+                            kind = "extracted".into();
+                            status = "Extracted".into();
+                        } else if si == cur {
+                            let p = ((pos - cur as f64) * 100.0).clamp(0.0, 100.0);
+                            kind = "extracting".into();
+                            status = format!("Extracting {p:.0}%");
+                            frac = json!(p / 100.0);
+                        } else {
+                            status = "Waiting to extract".into();
+                        }
+                    } else if d.extracted {
+                        kind = "extracted".into();
+                        status = if d.ext_deleted { "Extracted, archive deleted".into() } else { "Extracted".into() };
+                    }
+                }
+            }
+            let bucket = if kind == "extracting" { "extracted" } else { kind.as_str() };
+            counts["all"] = json!(counts["all"].as_u64().unwrap() + 1);
+            counts[bucket] = json!(counts[bucket].as_u64().unwrap() + 1);
+            jobs.push(json!([j.size(), j.done(), kind, status, j.conns(), frac]));
         }
         active = Shared::active_index(&d, sel);
         if let Some(job) = e.jobs.get(active) {
@@ -546,6 +593,7 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
         "log": log, "log_total": d.log.len(), "mirrors": d.mirrors,
         "can_delete": d.owned.as_ref().map(|(_, f)| f.is_dir()).unwrap_or(false),
         "extract_text": d.extract.1,
+        "extracted": d.extracted,
         "alert": d.alert.as_ref().map(|a| json!({"kind": a.kind, "message": a.message, "files": a.files})),
     })
 }
@@ -556,6 +604,10 @@ pub async fn start(shared: State<'_, Shared>, text: String) -> Result<(), String
     {
         let mut d = shared.0.data.lock().unwrap();
         if d.phase != Phase::Idle {
+            return Ok(());
+        }
+        if d.extracted && (text.is_empty() || d.parsed_text.as_deref() == Some(text.as_str())) {
+            Shared::set_status(&mut d, "Already extracted. Use New download for another game.", "green");
             return Ok(());
         }
         if text.is_empty() {
@@ -678,6 +730,8 @@ pub fn new_download(shared: State<'_, Shared>) -> bool {
     d.folder = None;
     d.alert = None;
     d.missing.clear();
+    d.extracted = false;
+    d.ext_sets.clear();
     d.title.clear();
     d.mirror_used = "--".into();
     d.speed = 0.0;
@@ -785,6 +839,8 @@ pub fn delete_files(shared: State<'_, Shared>) -> bool {
         d.title.clear();
         d.alert = None;
         d.missing.clear();
+        d.extracted = false;
+        d.ext_sets.clear();
         d.mirror_used = "--".into();
         d.phase = Phase::Idle;
         let now = chrono::Local::now().format("%H:%M:%S").to_string();

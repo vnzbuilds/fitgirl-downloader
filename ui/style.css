@@ -111,6 +111,16 @@ button { cursor: pointer; border: 0; background: none; }
 .row.completed .status { color: var(--done); }
 .row.completed .status::before { background: var(--done); }
 .row.failed .status { color: var(--red); }
+.row.extracting .bar i { background: var(--amber); }
+.row.extracting .status { color: var(--amber); }
+.row.extracting .status::before { background: var(--amber); }
+.row.extracted .bar i { background: var(--done); }
+.row.extracted .status { color: var(--done); }
+.row.extracted .status::before { background: var(--done); }
+.row.extracted.gone .bar i { background: #2c6f55; }
+.row.extracted.gone .status { color: var(--muted); }
+.row.extracted.gone .status::before { background: #2c6f55; }
+.row.extracted.gone .name { color: var(--muted); }
 .row.warning .status { color: var(--amber); }
 .row.warning .status::before { background: var(--amber); }
 .row.warning .name { color: var(--amber); }
