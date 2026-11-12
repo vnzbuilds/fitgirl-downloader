@@ -1,8 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><rect x="32" y="32" width="960" height="960" rx="224" fill="#16181e"/><rect x="40.0" y="40.0" width="944" height="944" rx="216.0" fill="none" stroke="#323846" stroke-width="16"/>
-  <rect x="420" y="150" width="184" height="176" rx="40" fill="#4c8dff"/>
-  <rect x="420" y="364" width="184" height="98" rx="40" fill="#4c8dff"/>
-  <path d="M250 508H774L512 756Z" fill="#4c8dff" stroke="#4c8dff" stroke-width="64" stroke-linejoin="round"/>
-  <rect x="150" y="820" width="228" height="82" rx="34" fill="#3fb984"/>
-  <rect x="398" y="820" width="228" height="82" rx="34" fill="#3fb984"/>
-  <rect x="646" y="820" width="228" height="82" rx="34" fill="#3fb984"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><defs>
+  <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20242e"/><stop offset="1" stop-color="#0f1115"/></linearGradient>
+  <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".22"/><stop offset=".45" stop-color="#ffffff" stop-opacity=".04"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient>
+  <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fa6ff"/><stop offset="1" stop-color="#4c8dff"/></linearGradient>
+  <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5bd1a0"/><stop offset="1" stop-color="#3fb984"/></linearGradient>
+</defs><rect x="32" y="32" width="960" height="960" rx="224" fill="url(#t)"/><rect x="39.0" y="39.0" width="946" height="946" rx="217.0" fill="none" stroke="url(#r)" stroke-width="14"/><g transform="translate(17 -2)"><rect x="300" y="168" width="172" height="262" rx="40" fill="url(#b)"/><rect x="300" y="462" width="172" height="150" rx="40" fill="url(#b)"/><rect x="484" y="168" width="220" height="112" rx="40" fill="url(#b)"/><rect x="716" y="168" width="84" height="112" rx="40" fill="url(#b)"/><rect x="484" y="372" width="160" height="96" rx="40" fill="url(#g)"/><rect x="656" y="372" width="84" height="96" rx="40" fill="url(#g)"/><path d="M206 650H566L386 826Z" fill="url(#b)" stroke="url(#b)" stroke-width="64" stroke-linejoin="round"/></g></svg>

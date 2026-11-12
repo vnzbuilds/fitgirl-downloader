@@ -17,30 +17,44 @@ ASSETS = ROOT / "assets"
 BG, PANEL, EDGE = "#0f1115", "#16181e", "#323846"
 BLUE, GREEN = "#4c8dff", "#3fb984"
 
-def tile(border):
-    b = f'<rect x="{32+border/2}" y="{32+border/2}" width="{960-border}" height="{960-border}" rx="{224-border/2}" fill="none" stroke="{EDGE}" stroke-width="{border}"/>' if border else ""
-    return f'<rect x="32" y="32" width="960" height="960" rx="224" fill="{PANEL}"/>{b}'
+DEFS = f'''<defs>
+  <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20242e"/><stop offset="1" stop-color="#0f1115"/></linearGradient>
+  <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".22"/><stop offset=".45" stop-color="#ffffff" stop-opacity=".04"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient>
+  <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fa6ff"/><stop offset="1" stop-color="{BLUE}"/></linearGradient>
+  <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5bd1a0"/><stop offset="1" stop-color="{GREEN}"/></linearGradient>
+</defs>'''
 
 def svg(kind):
-    """kind 'full' (>=48 px) or 'small' (<=32 px, fewer, bolder parts)."""
+    """The mark is an "F" (FitGirl) whose stem is a download arrow and whose
+    arms are chopped segments (the multi-connection progress bar)."""
     if kind == "full":
-        body = f'''
-  <rect x="420" y="150" width="184" height="176" rx="40" fill="{BLUE}"/>
-  <rect x="420" y="364" width="184" height="98" rx="40" fill="{BLUE}"/>
-  <path d="M250 508H774L512 756Z" fill="{BLUE}" stroke="{BLUE}" stroke-width="64" stroke-linejoin="round"/>
-  <rect x="150" y="820" width="228" height="82" rx="34" fill="{GREEN}"/>
-  <rect x="398" y="820" width="228" height="82" rx="34" fill="{GREEN}"/>
-  <rect x="646" y="820" width="228" height="82" rx="34" fill="{GREEN}"/>'''
-        t = tile(16)
+        rim, o = 14, 0
+        parts = [
+            ("b", 300, 168, 172, 262),            # shaft upper
+            ("b", 300, 462, 172, 150),            # shaft lower (chopped)
+            ("b", 484, 168, 220, 112),            # top arm seg 1
+            ("b", 716, 168, 84, 112),             # top arm seg 2
+            ("g", 484, 372, 160, 96),             # mid arm seg 1
+            ("g", 656, 372, 84, 96),              # mid arm seg 2
+        ]
+        head = f'<path d="M206 650H566L386 826Z" fill="url(#b)" stroke="url(#b)" stroke-width="64" stroke-linejoin="round"/>'
+        rad = 40
     else:
-        body = f'''
-  <rect x="404" y="124" width="216" height="250" rx="44" fill="{BLUE}"/>
-  <path d="M222 452H802L512 740Z" fill="{BLUE}" stroke="{BLUE}" stroke-width="84" stroke-linejoin="round"/>
-  <rect x="112" y="822" width="252" height="108" rx="38" fill="{GREEN}"/>
-  <rect x="386" y="822" width="252" height="108" rx="38" fill="{GREEN}"/>
-  <rect x="660" y="822" width="252" height="108" rx="38" fill="{GREEN}"/>'''
-        t = tile(40)
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">{t}{body}\n</svg>\n'
+        rim, o = 36, 0
+        parts = [
+            ("b", 280, 150, 210, 560),
+            ("b", 514, 150, 330, 150),
+            ("g", 514, 346, 250, 126),
+        ]
+        head = f'<path d="M200 690H570L385 826Z" fill="url(#b)" stroke="url(#b)" stroke-width="84" stroke-linejoin="round"/>'
+        rad = 44
+    rects = "".join(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rad if h>90 else 34}" fill="url(#{c})"/>' for c, x, y, w, h in parts)
+    # pre-shift so the F + arrow block sits centred in the tile
+    inner = f'<g transform="translate(17 -2)">{rects}{head}</g>'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">{DEFS}'
+            f'<rect x="32" y="32" width="960" height="960" rx="224" fill="url(#t)"/>'
+            f'<rect x="{32+rim/2}" y="{32+rim/2}" width="{960-rim}" height="{960-rim}" rx="{224-rim/2}" fill="none" stroke="url(#r)" stroke-width="{rim}"/>'
+            f'{inner}</svg>')
 
 def chrome():
     for p in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
