@@ -225,8 +225,9 @@ async function tick(once) {
 }
 
 /* ----------------------------------------------------------- dialogs */
-function openDialog(html) {
+function openDialog(html, opts = {}) {
   $("#dialog").innerHTML = html; $("#modal").classList.remove("hidden");
+  $("#modal").classList.toggle("center", !!opts.center);
   const first = $("#dialog button"); if (first) first.focus();
 }
 function closeDialog() { $("#modal").classList.add("hidden"); $("#dialog").innerHTML = ""; }
@@ -306,8 +307,8 @@ async function offerSetup(s) {
   await ui.api.bring_to_front();
   openDialog(`<h2>Ready to install</h2>
     <div class="msg">${esc(s.title || "The game")} is downloaded and unpacked. Run setup.exe to install it.
-    Windows will ask for permission, because the installer needs administrator rights.<code>${esc(s.setup)}</code></div>
-    <div class="actions"><button class="btn" id="s-later" type="button">Later</button><button class="btn" id="s-folder" type="button">Open folder</button><button class="btn primary" id="s-run" type="button">Run setup.exe</button></div>`);
+    Windows will ask for permission, because the installer needs administrator rights.</div>
+    <div class="actions"><button class="btn" id="s-later" type="button">Later</button><button class="btn" id="s-folder" type="button">Open folder</button><button class="btn primary" id="s-run" type="button">Run setup.exe</button></div>`, { center: true });
   $("#s-later").addEventListener("click", closeDialog);
   $("#s-folder").addEventListener("click", () => { ui.api.open_folder(); closeDialog(); });
   $("#s-run").addEventListener("click", async () => {
