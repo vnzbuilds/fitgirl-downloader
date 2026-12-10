@@ -15,6 +15,9 @@ use tauri_plugin_dialog::DialogExt;
 
 pub const APP_NAME: &str = "FitGirl Downloader";
 pub const AUTO: &str = "Auto (best available)";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const REPO: &str = "vincentperezzz/fitgirl-downloader";
+const PROJECT_URL: &str = "https://github.com/vincentperezzz/fitgirl-downloader";
 const TICK: Duration = Duration::from_millis(500);
 
 #[derive(Clone, PartialEq, Debug)]
@@ -612,6 +615,7 @@ pub fn get_state(shared: State<'_, Shared>, log_since: usize, sel: Option<usize>
         "can_delete": d.owned.as_ref().map(|(_, f)| f.is_dir()).unwrap_or(false),
         "extract_text": d.extract.1,
         "extracted": d.extracted,
+        "setup": d.folder.as_ref().filter(|_| d.extracted && d.phase == Phase::Idle).map(|f| f.join("setup.exe")).filter(|p| p.is_file()).map(|p| p.to_string_lossy().to_string()),
         "alert": d.alert.as_ref().map(|a| json!({"kind": a.kind, "message": a.message, "files": a.files,
             "can_fix": a.kind != "extract" || d.folder.as_ref().map(|f| !extractor::archive_sets(f).is_empty()).unwrap_or(false)})),
         "files": {"ver": d.files_ver, "total": d.ext_files.len(), "size": d.ext_files.iter().map(|f| f.1).sum::<u64>(), "missing": d.ext_missing.len()},
@@ -762,6 +766,76 @@ pub fn new_download(shared: State<'_, Shared>) -> bool {
     d.extract = (0.0, String::new());
     Shared::set_status(&mut d, "Ready.", "muted");
     true
+}
+
+/// Starts the game's installer the way Explorer would, so Windows shows its administrator prompt.
+/// Only the setup.exe of the game this window just extracted can be started.
+#[tauri::command]
+pub fn run_setup(shared: State<'_, Shared>) -> bool {
+    let (path, dir) = {
+        let d = shared.0.data.lock().unwrap();
+        match &d.folder {
+            Some(f) if d.extracted && f.join("setup.exe").is_file() => (f.join("setup.exe"), f.clone()),
+            _ => return false,
+        }
+    };
+    shell_open(&path, &dir)
+}
+
+#[cfg(windows)]
+fn shell_open(path: &Path, dir: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, file, cwd) = (wide(std::ffi::OsStr::new("open")), wide(path.as_os_str()), wide(dir.as_os_str()));
+    // ShellExecute returns a value greater than 32 on success
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), cwd.as_ptr(), SW_SHOWNORMAL) };
+    r as isize > 32
+}
+
+#[cfg(not(windows))]
+fn shell_open(path: &Path, _dir: &Path) -> bool {
+    std::process::Command::new(path).spawn().is_ok()
+}
+
+/// Shows the window (it may be hidden in the tray) so a finished game is not missed.
+#[tauri::command]
+pub fn bring_to_front(app: AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// Name, version and where the project lives, for the About dialog.
+#[tauri::command]
+pub fn app_info(shared: State<'_, Shared>) -> Value {
+    json!({"name": APP_NAME, "version": VERSION, "url": PROJECT_URL, "has_7z": shared.0.has_7z})
+}
+
+/// Asks GitHub for the latest release. Nothing is downloaded: the page shows the result and links.
+#[tauri::command]
+pub async fn check_updates() -> Value {
+    match fgd_core::updates::latest(REPO, VERSION).await {
+        Ok(r) if fgd_core::updates::is_newer(&r.version, VERSION) => json!({"status": "available", "current": VERSION,
+            "latest": r.version, "url": r.url, "installer": r.installer, "notes": r.notes, "published": r.published}),
+        Ok(r) => json!({"status": "current", "current": VERSION, "latest": r.version, "url": r.url}),
+        Err(e) => json!({"status": "error", "current": VERSION, "message": e}),
+    }
+}
+
+/// Opens a page of this project in the default browser. Only the project's own GitHub pages are allowed,
+/// so nothing the page or a release note contains can make the app open another address.
+#[tauri::command]
+pub fn open_project_page(url: String) -> bool {
+    let allowed = url == PROJECT_URL || url.starts_with(&format!("{PROJECT_URL}/"));
+    if !allowed || url.contains(['"', ' ', '\n']) {
+        return false;
+    }
+    std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn().is_ok()
 }
 
 /// Every file the archives produced, missing ones first: [path, size, present].

@@ -201,6 +201,11 @@ function render(s) {
   msg.className = `msg ${kind}`;
 
   renderAlert(s.alert);
+  // Extraction finished cleanly and the game has an installer: offer to start it, once per extraction.
+  if (s.setup && s.files && ui.setupOfferedFor !== `${s.setup}#${s.files.ver}`) {
+    ui.setupOfferedFor = `${s.setup}#${s.files.ver}`;
+    offerSetup(s);
+  }
   if (s.files && s.files.ver !== ui.files.ver) {
     ui.files.ver = s.files.ver;
     loadFiles();
@@ -253,6 +258,65 @@ function openSettings() {
   $("#s-done").addEventListener("click", () => { save(); closeDialog(); });
 }
 
+/* ------------------------------------------------------------ about */
+function updateHtml(u) {
+  if (!u) return `<span>Not checked yet.</span>`;
+  if (u.status === "checking") return `<span>Checking GitHub for a newer version...</span>`;
+  if (u.status === "current") return `<span>You have the latest version (${esc(u.current)}).</span>`;
+  if (u.status === "error") return `<span>Could not check for updates: ${esc(u.message)}.</span>`;
+  const notes = u.notes ? `<span class="notes">${esc(u.notes.slice(0, 1200))}</span>` : "";
+  return `<div><b>Version ${esc(u.latest)} is available</b> (you have ${esc(u.current)}).
+    <button class="linkbtn" data-open="${esc(u.installer || u.url)}" type="button">${u.installer ? "Download the installer" : "Open the release page"}</button>${notes}</div>`;
+}
+function updateClass(u) { return !u ? "" : u.status === "current" ? "ok" : u.status === "available" ? "new" : u.status === "error" ? "err" : ""; }
+function showUpdatePill(u) {
+  const pill = $("#btn-update");
+  pill.classList.toggle("hidden", !(u && u.status === "available"));
+  if (u && u.status === "available") pill.textContent = `Update ${u.latest} available`;
+}
+async function runUpdateCheck() {
+  ui.update = { status: "checking" };
+  paintUpdateBox();
+  ui.update = await ui.api.check_updates();
+  paintUpdateBox();
+  showUpdatePill(ui.update);
+}
+function paintUpdateBox() {
+  const box = $("#update-box"); if (!box) return;
+  box.className = `update-box ${updateClass(ui.update)}`;
+  box.innerHTML = updateHtml(ui.update);
+}
+async function openAbout() {
+  const info = ui.info || (ui.info = await ui.api.app_info());
+  openDialog(`<div class="about-head"><img src="logo.png" width="48" height="48" alt=""><div><h2>${esc(info.name)}</h2><div class="ver">Version ${esc(info.version)}</div></div></div>
+    <div class="about-body">
+      <p>Paste a FitGirl Repacks link and it downloads every part with many connections at once, checks that each file is real, and unpacks the game when the last part lands.</p>
+      <p>Built with Rust and Tauri. Archives are unpacked with ${info.has_7z ? "the bundled" : "an installed"} 7-Zip (GNU LGPL, with the unRAR licence restriction).</p>
+      <p><button class="linkbtn" data-open="${esc(info.url)}" type="button">Project page</button> &nbsp; <button class="linkbtn" data-open="${esc(info.url)}/releases" type="button">All releases</button></p>
+    </div>
+    <div class="update-box" id="update-box"></div>
+    <div class="actions"><button class="btn" id="a-check" type="button">Check for updates</button><button class="btn primary" id="a-close" type="button">Close</button></div>`);
+  paintUpdateBox();
+  $("#a-check").addEventListener("click", runUpdateCheck);
+  $("#a-close").addEventListener("click", closeDialog);
+  $("#dialog").addEventListener("click", (e) => { const b = e.target.closest("[data-open]"); if (b) ui.api.open_project_page(b.dataset.open); });
+}
+
+async function offerSetup(s) {
+  await ui.api.bring_to_front();
+  openDialog(`<h2>Ready to install</h2>
+    <div class="msg">${esc(s.title || "The game")} is downloaded and unpacked. Run setup.exe to install it.
+    Windows will ask for permission, because the installer needs administrator rights.<code>${esc(s.setup)}</code></div>
+    <div class="actions"><button class="btn" id="s-later" type="button">Later</button><button class="btn" id="s-folder" type="button">Open folder</button><button class="btn primary" id="s-run" type="button">Run setup.exe</button></div>`);
+  $("#s-later").addEventListener("click", closeDialog);
+  $("#s-folder").addEventListener("click", () => { ui.api.open_folder(); closeDialog(); });
+  $("#s-run").addEventListener("click", async () => {
+    const ok = await ui.api.run_setup();
+    if (ok) closeDialog(); else $("#dialog .msg").insertAdjacentHTML("beforeend", "<br><b style='color:var(--amber)'>setup.exe could not be started.</b>");
+  });
+  $("#s-run").focus();
+}
+
 async function confirmDelete() {
   const info = await ui.api.delete_info();
   if (info.error) return;
@@ -299,6 +363,11 @@ async function init() {
     extract_now: () => call("extract_now"),
     new_download: () => call("new_download"),
     open_security: () => call("open_security"),
+    app_info: () => call("app_info"),
+    run_setup: () => call("run_setup"),
+    bring_to_front: () => call("bring_to_front"),
+    check_updates: () => call("check_updates"),
+    open_project_page: (url) => call("open_project_page", { url }),
     get_files: () => call("get_files"),
     recheck_files: () => call("recheck_files"),
     clear_alert: () => call("clear_alert"),
@@ -352,6 +421,10 @@ async function init() {
   $("#btn-extract").addEventListener("click", () => { ui.api.extract_now(); setTimeout(() => tick(true), 60); });
   $("#btn-delete").addEventListener("click", confirmDelete);
   $("#btn-settings").addEventListener("click", openSettings);
+  $("#btn-about").addEventListener("click", openAbout);
+  $("#btn-update").addEventListener("click", openAbout);
+  // Quiet check at launch: a badge appears only when a newer version exists; failures stay silent here.
+  setTimeout(async () => { try { ui.update = await ui.api.check_updates(); showUpdatePill(ui.update); } catch (e) { /* offline */ } }, 2500);
   $("#btn-folder").addEventListener("click", async () => { const p = await ui.api.browse(); if (p) { ui.settings.dest = p; $("#dest-path").textContent = p; } });
   document.addEventListener("contextmenu", (e) => { if (!e.target.closest("#link, .log, .path, code")) e.preventDefault(); });
 

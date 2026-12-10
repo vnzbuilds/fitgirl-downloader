@@ -32,9 +32,13 @@ fn show_main(app: &AppHandle) {
 }
 
 fn main() {
-    tauri::Builder::default()
-        // A second launch (for example from the Start Menu while the app sits in the tray) just shows the window.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+    let mut builder = tauri::Builder::default();
+    // A second launch (for example from the Start Menu while the app sits in the tray) just shows the window.
+    // FGD_MULTI_INSTANCE=1 turns this off, so a test copy can run beside the installed app.
+    if std::env::var("FGD_MULTI_INSTANCE").map(|v| v != "1").unwrap_or(true) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Shared::new())
@@ -51,6 +55,11 @@ fn main() {
             app::new_download,
             app::open_security,
             app::get_files,
+            app::app_info,
+            app::run_setup,
+            app::bring_to_front,
+            app::check_updates,
+            app::open_project_page,
             app::recheck_files,
             app::clear_alert,
             app::delete_info,
